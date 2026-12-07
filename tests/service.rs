@@ -107,10 +107,7 @@ impl Service {
     }
 }
 
-#[tokio::test]
-async fn headless_setup_turn_build_preview_and_restart() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
+fn fixture_providers(root: &Path) {
     fs::create_dir(root.join("bin")).unwrap();
     let claude = root.join("bin/claude");
     fs::write(&claude, include_bytes!("fixtures/service-claude.sh")).unwrap();
@@ -123,6 +120,13 @@ async fn headless_setup_turn_build_preview_and_restart() {
         fs::write(&path, b"#!/bin/sh\nexit 1\n").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     }
+}
+
+#[tokio::test]
+async fn headless_setup_turn_build_preview_and_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
     let mut app = Service::start(root).await;
     let landing = app
         .http
@@ -211,3 +215,7 @@ async fn headless_setup_turn_build_preview_and_restart() {
         .any(|a| a["id"] == "claude" && a["selected"] == true && a["ready"] == true));
     restored.child.kill().await.unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[path = "cases/smartmd.rs"]
+mod smartmd;

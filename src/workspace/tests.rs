@@ -114,3 +114,34 @@ async fn private_creation_and_internal_document_alias() {
         "기존 연결 보존"
     );
 }
+
+#[test]
+fn markdown_images_stay_inside_the_project() {
+    let temp = tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir_all(project.join("docs/그림")).unwrap();
+    let data = temp.path().join("data");
+    let registered = registration(&data, "문서", project.to_str().unwrap(), None).unwrap();
+    let id = registered["id"].as_str().unwrap();
+    let image = b"<svg xmlns='http://www.w3.org/2000/svg'/>";
+    fs::write(project.join("docs/그림/흐름.svg"), image).unwrap();
+    assert_eq!(
+        read_image(&data, id, "docs/그림/흐름.svg").unwrap(),
+        ("image/svg+xml", image.to_vec())
+    );
+    for path in [
+        "../other.svg",
+        "/etc/test.svg",
+        "docs/private.md",
+        ".git/image.png",
+    ] {
+        assert!(read_image(&data, id, path).is_err());
+    }
+    #[cfg(unix)]
+    {
+        let outside = temp.path().join("outside.png");
+        fs::write(&outside, b"external").unwrap();
+        std::os::unix::fs::symlink(outside, project.join("docs/link.png")).unwrap();
+        assert!(read_image(&data, id, "docs/link.png").is_err());
+    }
+}

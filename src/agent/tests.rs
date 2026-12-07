@@ -28,6 +28,21 @@ fn receipt_migration_integrity_and_repair() {
     assert!(verified
         .resources
         .contains_key("guides/prd-writing-guide.md"));
+    let smartmd = verified.resources["guides/tools/smartmd-output.md"];
+    assert_eq!(
+        verified.resources["guides/diagram-output-guide.md"],
+        smartmd
+    );
+    assert!(verified.instructions.contains(smartmd));
+    for guide in [
+        "navigation-diagram-guide",
+        "state-diagram-guide",
+        "job-flow-diagram-guide",
+    ] {
+        assert!(verified
+            .resources
+            .contains_key(format!("guides/{guide}.md").as_str()));
+    }
     assert!(!verified.resources.contains_key("../private"));
     // Go's manifest uses struct field order. Equivalent JSON must stay valid.
     let manifest = base.join(&first).join("manifest.json");
@@ -38,7 +53,8 @@ fn receipt_migration_integrity_and_repair() {
     receipt.select(base, "codex", true).unwrap();
     assert_eq!(first, receipt.bundles["codex"]);
     fs::write(
-        base.join(&first).join("project-guides/guides/method-R.md"),
+        base.join(&first)
+            .join("project-guides/guides/diagram-output-guide.md"),
         "damaged",
     )
     .unwrap();

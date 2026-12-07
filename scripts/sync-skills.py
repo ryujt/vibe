@@ -1,4 +1,4 @@
-"""Refresh Vibe's bundled project-guides from the current local working tree."""
+"""Refresh Vibe's app-scoped SmartMD project-guides from the current local working tree."""
 import argparse
 import filecmp
 import os
@@ -29,9 +29,13 @@ def main():
     # Only the shared directory is embedded in Vibe.
     with tempfile.TemporaryDirectory(dir=TARGET.parent) as temp:
         work = Path(temp)
-        subprocess.run(["sh", str(installer), "codex", str(work / "upstream"), "--install"],
+        subprocess.run(["sh", str(installer), "codex", str(work / "upstream"), "--smartmd"],
                        check=True, stdout=subprocess.DEVNULL)
         shared = work / "upstream" / "project-guides"
+        profile = shared / "guides" / "diagram-output-guide.md"
+        expected = source / "guides" / "tools" / "smartmd-output.md"
+        if not expected.is_file() or not profile.is_file() or not filecmp.cmp(profile, expected, shallow=False):
+            raise ValueError("upstream installer did not select the SmartMD diagram output profile")
         fresh = work / "project-guides"
         fresh.mkdir()
         for path in sorted(shared.rglob("*")):

@@ -125,7 +125,7 @@ static MANIFEST: LazyLock<Value> = LazyLock::new(|| {
             .collect();
         assert!(files.contains_key("SKILL.md"), "missing built-in skill");
         items.push(
-            json!({"id":id,"version":"2","when":when,"input":input,"output":output,"files":files}),
+            json!({"id":id,"version":"3","when":when,"input":input,"output":output,"files":files}),
         );
     }
     Value::Array(items)
@@ -153,6 +153,9 @@ fn load(dir: &Path) -> Result<Bundle, String> {
             if matches!(name, "project-guides/SKILL.md" | "vibe-workflow/SKILL.md") {
                 instructions.push_str(&format!("\n[{name}]\n{text}\n"));
             } else if let Some(relative) = name.strip_prefix("project-guides/") {
+                if relative == "guides/diagram-output-guide.md" {
+                    instructions.push_str(&format!("\n[{name}]\n{text}\n"));
+                }
                 if !text.contains('\0') {
                     resources.insert(relative, text);
                 }

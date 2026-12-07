@@ -175,7 +175,7 @@ pub async fn document(app: &App, id: &str, doc: &str, body: &Value) -> Result<Va
     {
         return Err("무엇을 만들고 싶나요? 요구사항을 입력해 주세요.".into());
     }
-    let prompt=format!("한국어 {} 문서 전체를 Markdown으로 작성하세요. 기존 내용을 보존하고 요청과 프로젝트 근거에 따라 수정하세요. 변경할 근거가 없으면 원문 그대로 반환하세요. 본문만 반환하세요.\n{}",original["name"],json!({"document":content,"requirements":clip(req,12000),"discussion":messages,"files":sources(&site::snapshot(Path::new(&dir))?),"request":input}));
+    let prompt=format!("한국어 {} 문서 전체를 SmartMD Markdown으로 작성하세요. 도표를 생성하거나 수정할 때는 동봉된 출력 형식과 해당 DSL 가이드·예제를 적용하세요. 기존 본문과 도표 원문을 보존하고 요청과 프로젝트 근거에 따라 수정하세요. 변경할 근거가 없으면 원문 그대로 반환하세요. 본문만 반환하세요.\n{}",original["name"],json!({"document":content,"requirements":clip(req,12000),"discussion":messages,"files":sources(&site::snapshot(Path::new(&dir))?),"request":input}));
     let answer = tokio::time::timeout(Duration::from_secs(300), agent::ask(data, &dir, &prompt))
         .await
         .map_err(|_| "에이전트 응답 시간이 초과되었습니다.")??;

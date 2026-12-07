@@ -10,7 +10,7 @@ Rust 1.90 이상과 Cargo, Python 3, Xcode Command Line Tools와 `project-guides
 ./scripts/package-macos.sh
 ```
 
-패키징 스크립트는 상위 디렉터리에서 `project-guides`를 찾습니다. 다른 위치에 있으면 `VIBE_PROJECT_GUIDES=/path/to/project-guides ./scripts/package-macos.sh`로 지정하세요. **빌드할 때마다 원본 작업 폴더의 설치기로 스킬을 새로 추출**합니다. 커밋하기 전의 가이드 수정도 반영되며, 원본을 찾지 못하면 빌드를 중단합니다.
+패키징 스크립트는 상위 디렉터리에서 `project-guides`를 찾습니다. 다른 위치에 있으면 `VIBE_PROJECT_GUIDES=/path/to/project-guides ./scripts/package-macos.sh`로 지정하세요. **빌드할 때마다 원본 작업 폴더의 설치기로 스킬을 새로 추출**합니다. 이때 원본 설치기의 `--smartmd` 옵션으로 앱 전용 스킬을 생성합니다. 커밋하기 전의 가이드 수정도 반영되며, 원본을 찾지 못하면 빌드를 중단합니다.
 
 현재 Mac의 아키텍처에 맞는 `dist/Vibe-macOS-arm64.pkg` 또는 `dist/Vibe-macOS-x86_64.pkg`가 생성됩니다. 패키지를 열어 설치한 뒤 응용 프로그램의 **Vibe**를 실행하세요. 처음 실행하면 설정 화면이 열리고, 에이전트 설정을 마친 다음부터는 프로젝트 목록이 열립니다. 작업 창을 닫으면 앱이 종료됩니다. 로컬 빌드는 앱에 ad-hoc 서명을 적용합니다. 외부 배포용 Developer ID 서명과 Apple 공증은 별도입니다.
 
@@ -19,8 +19,10 @@ Rust 1.90 이상과 Cargo, Python 3, Xcode Command Line Tools와 `project-guides
 1. 지원 CLI 하나를 설치하고 제공자 계정에 로그인합니다. 설정에서 저장 폴더와 에이전트를 선택한 뒤 **스킬 설치**를 누릅니다. Vibe는 앱 데이터 폴더에 `project-guides`와 `vibe-workflow` 두 개를 설치하고 각 파일의 해시를 확인합니다.
 2. **프로젝트 보기 → 새 프로젝트 만들기**에서 이름을 입력합니다. 기본 위치는 `~/Documents/Vibe/Projects`이며, 실제 폴더 이름은 프로젝트마다 발급되는 UUID입니다. 기존 프로젝트 폴더도 연결할 수 있습니다.
 3. 새 채팅에 만들 웹 앱을 설명합니다. Vibe는 선택한 모델 서비스에 요청과 관련 대화·문서·웹 소스 내용을 전달합니다. 에이전트의 HTML·CSS·JavaScript 변경안을 확인하고 프로젝트에 저장하며, 완료된 답변에 변경 파일 목록을 표시합니다.
-4. 사이드바에서 요구사항·사용자 흐름·시스템 설계를 열어 생성하거나 수정합니다. 문서 파일은 프로젝트의 `docs/`에 저장됩니다.
+4. 사이드바에서 요구사항·사용자 흐름·시스템 설계를 열어 생성하거나 수정합니다. 문서 원문은 프로젝트의 `docs/`에 Markdown으로 저장됩니다. 문서와 채팅의 Markdown은 `tools.camp/cli/mdview`를 기준으로 표시합니다. 예를 들어 `navigation` 코드 블록은 화면 이동도, `state`는 상태도, `jobflow`는 작업 흐름도로 보입니다. 레이아웃, Mermaid, 표 열 너비·정렬, 강조 상자, 그림 설명도 지원합니다. 상대 이미지 경로는 문서에서는 `docs/`, 채팅에서는 프로젝트 루트를 기준으로 읽습니다.
 5. **빌드하기**를 누른 뒤 목록에서 **실행**을 누릅니다. 지원하는 실행 형식은 프로젝트 루트의 `index.html`을 진입점으로 하는 정적 웹 앱입니다. 외부 JavaScript 파일은 Node.js 22 이상으로 구문을 검사합니다. 지원하는 macOS에서 Node.js가 없으면 설치할 버전과 위치를 확인하고 승인할 수 있습니다. 미리보기는 검증된 산출물을 별도 루프백 주소에서 제공합니다.
+
+이전 버전에서 설치한 스킬은 앱 설정의 **스킬 설치**를 한 번 눌러 SmartMD 프로필로 갱신하세요.
 
 ## 소스에서 실행하고 검증하기
 

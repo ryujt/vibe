@@ -170,8 +170,8 @@ async function chatScreen(ctx) {
   const retry = latest && ["cancelled", "interrupted", "failed"].includes(latest.status);
   if (!turn && retry && !drafts.has(key)) drafts.set(key, latest.input);
   if (retry && retryRequests.get(key)?.requestId === latest.id) retryRequests.delete(key);
-  const thread = (messages || []).map(m => m.role === "user" ? `<p class="bubble plain">${esc(m.content)}</p>` :
-    `<div class="answer"><b>${esc(m.role === "assistant" ? agent.name : m.role)}</b><p class="plain">${esc(m.content)}</p></div>`).join("");
+  const thread = (messages || []).map(m => m.role === "user" ? `<div class="bubble">${smartContent(m.content)}</div>` :
+    `<div class="answer"><b>${esc(m.role === "assistant" ? agent.name : m.role)}</b>${smartContent(m.content)}</div>`).join("");
   const currentDoc = Object.keys(titles).find(doc => !written(docs[doc])) || "requirements";
   const prompts = chip(thread ? "다음에 어떤 기능을 추가하면 좋을까요?" : "무엇부터 정하면 좋을까요?") +
     link(titles[currentDoc] + (written(docs[currentDoc]) ? " 확인하기" : " 문서 만들기"), base + "/documents/" + currentDoc) +
@@ -179,6 +179,7 @@ async function chatScreen(ctx) {
   const waiting = turn ? `<p class="bubble plain">${esc(turn.input)}</p><div class="notice row spread" role="status"><span>답변 작성 중…</span><button id="cancel">작업 취소</button></div>` : "";
   shell(ctx, `<div class="chat-history"><header><h1>${esc(chat.name || "새 채팅")}</h1></header><section class="dialogue" aria-label="대화 내용">${thread || (turn ? "" : '<div class="card"><h2>무엇을 만들고 싶나요?</h2><p class="mute">사용할 사람과 필요한 기능을 한 문장으로 알려주세요.</p></div>')}</section>${waiting}
   <div id="build-result">${buildControls(build)}</div>${feedback}${turn ? "" : suggestions(prompts)}</div>${composer("프로젝트에 보낼 메시지", "만들거나 수정하고 싶은 내용을 적으세요.", Boolean(turn))}`, chat.name || "새 채팅");
+  renderSmartContent(ctx);
   bindBuild(ctx, key);
   bindComposer(key, input => sendTurn(key, input));
   if (turn) {
@@ -197,42 +198,20 @@ async function chatScreen(ctx) {
   history.scrollTop = history.scrollHeight;
 }
 
-function renderDocument(content) {
-  const blocks = [];
-  let code = null;
-  let paragraph = [];
-  let items = [];
-  function flush() {
-    if (paragraph.length) blocks.push(`<p class="plain">${esc(paragraph.join("\n"))}</p>`);
-    if (items.length) blocks.push(`<ul>${items.map(item => `<li>${esc(item)}</li>`).join("")}</ul>`);
-    paragraph = [];
-    items = [];
-  }
-  for (const line of content.split(/\r?\n/)) {
-    if (/^```/.test(line)) {
-      flush();
-      if (code === null) code = [];
-      else {
-        blocks.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
-        code = null;
-      }
-    } else if (code !== null) code.push(line);
-    else if (/^#{1,6}\s/.test(line)) {
-      flush();
-      const level = Math.min(6, line.match(/^#+/)[0].length + 1);
-      blocks.push(`<h${level}>${esc(line.replace(/^#+\s+/, ""))}</h${level}>`);
-    } else if (/^[-*]\s/.test(line)) {
-      if (paragraph.length) flush();
-      items.push(line.slice(2));
-    } else if (!line.trim()) flush();
-    else {
-      if (items.length) flush();
-      paragraph.push(line);
+function smartContent(text) {
+  return `<div class="smartmd smartmd-source">${esc(text)}</div>`;
+}
+
+function renderSmartContent(ctx, folder = "") {
+  const slots = [...document.querySelectorAll(".smartmd-source")];
+  if (!slots.length) return;
+  import("./smartmd/render.js").then(({ render }) => {
+    for (const slot of slots) {
+      if (!ctx.current()) return;
+      // Escaped source remains readable if a system WebKit lacks a renderer feature.
+      render(slot, slot.textContent, ctx.base, folder).catch(() => {});
     }
-  }
-  flush();
-  if (code !== null) blocks.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
-  return blocks.join("");
+  }).catch(() => {});
 }
 
 async function documentScreen(ctx) {
@@ -246,15 +225,16 @@ async function documentScreen(ctx) {
   const busy = pendingDocuments.has(key);
   const chatID = rememberedChat.get(base) || chats[0]?.id;
   const back = chatID ? base + "/chats/" + encodeURIComponent(chatID) : base;
-  const body = exists ? `<article class="paper"><small>개정 ${esc(doc.revision.slice(0, 12))}</small>${renderDocument(doc.content)}</article>` :
+  const body = exists ? `<article class="paper"><small>개정 ${esc(doc.revision.slice(0, 12))}</small>${smartContent(doc.content)}</article>` :
     ask ? '<div class="notice">무엇을 만들까요? 누가 어떤 상황에서 쓸지 알려주시면 첫 문서를 작성할게요.</div>' :
       `<div class="notice stack"><strong>아직 작성된 내용이 없어요</strong><p>이 문서를 생성할까요?</p><div class="row"><button class="primary" id="create-doc">문서 생성</button>${link("돌아가기", back)}</div></div>`;
   const records = (doc.history || []).map(entry => `<li><p class="plain">${esc(entry.input)}</p><small>${esc(({ saved: "저장됨", unchanged: "변경 없음", conflict: "충돌" })[entry.status] || entry.status)} · 개정 ${esc(entry.revision?.slice(0, 12))}</small></li>`).join("");
   const history = records ? `<details class="card"><summary>문서 요청 이력</summary><ol>${records}</ol></details>` : "";
-  const candidate = doc.draft ? `<details class="card"><summary>충돌로 보존된 문서 초안</summary><small>기준 개정 ${esc(doc.draftRevision?.slice(0, 12))}</small><div class="plain">${esc(doc.draft)}</div></details>` : "";
+  const candidate = doc.draft ? `<details class="card"><summary>충돌로 보존된 문서 초안</summary><small>기준 개정 ${esc(doc.draftRevision?.slice(0, 12))}</small>${smartContent(doc.draft)}</details>` : "";
   shell(ctx, `<header><h1>${name}</h1>${exists ? '<button id="update-doc">업데이트</button>' : ""}</header>${body}${candidate}${history}${feedback}
   ${exists ? suggestions(chip("첫 화면의 표시 항목을 더 자세히 써 주세요") + chip("수정할 내용을 함께 확인해 주세요")) : ""}
   ${composer("문서에 보낼 메시지", exists ? "이 문서에서 수정할 내용을 적으세요." : ask ? "만들고 싶은 것을 알려주세요." : "문서를 생성하면 여기서 대화할 수 있어요.", busy || (!exists && !ask))}`, name);
+  renderSmartContent(ctx, "docs");
   const generate = async input => {
     if (pendingDocuments.has(key)) return;
     pendingDocuments.add(key);

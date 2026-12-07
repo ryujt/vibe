@@ -28,9 +28,31 @@ fn embed(root: &str, name: &str) {
             .to_str()
             .unwrap()
             .replace('\\', "/");
+        if name == "WEB"
+            && matches!(
+                local.as_str(),
+                "smartmd/vendor/mermaid.min.js" | "smartmd/diagram-runner.js"
+            )
+        {
+            continue;
+        }
         source.push_str(&format!(
             "({local:?},include_bytes!({:?})),\n",
             path.canonicalize().unwrap()
+        ));
+    }
+    if name == "WEB" {
+        let scripts = ["smartmd/vendor/mermaid.min.js", "smartmd/diagram-runner.js"]
+            .iter()
+            .map(|path| fs::read_to_string(base.join(path)).expect("read offline diagram script"))
+            .collect::<Vec<_>>()
+            .join("\n;\n");
+        let page = format!("<!doctype html><html lang=\"ko\"><meta charset=\"utf-8\"><title>다이어그램</title><body><script>{}</script></body></html>", scripts.replace("</script", "<\\/script"));
+        let frame = Path::new(&env::var_os("OUT_DIR").unwrap()).join("diagram-frame.html");
+        fs::write(&frame, page).expect("write isolated diagram renderer");
+        source.push_str(&format!(
+            "(\"smartmd/diagram-frame.html\",include_bytes!({:?})),\n",
+            frame
         ));
     }
     source.push_str("];\n");

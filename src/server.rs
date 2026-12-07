@@ -67,16 +67,21 @@ fn json_response(result: Result<Value>) -> Response {
     }
 }
 async fn entry(State(app): State<Arc<App>>, req: Request) -> Response {
+    let path = req.uri().path();
+    let policy = if path == "/smartmd/diagram-frame.html" {
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts"
+    } else if path.starts_with("/api/projects/") && path.ends_with("/image") {
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox"
+    } else {
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    };
     let mut res = guard(app, req).await;
     let h = res.headers_mut();
     for (k, v) in [
         ("cache-control", "no-store"),
         ("referrer-policy", "no-referrer"),
         ("x-content-type-options", "nosniff"),
-        (
-            "content-security-policy",
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-        ),
+        ("content-security-policy", policy),
     ] {
         h.insert(k, v.parse().unwrap());
     }
@@ -165,6 +170,22 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
     let parts: Vec<_> = path[5..].split('/').collect();
     if !parts.iter().all(|p| valid_key(p)) {
         return error(StatusCode::BAD_REQUEST, "잘못된 API 경로입니다.");
+    }
+    if let ["projects", id, "image"] = parts.as_slice() {
+        if method != Method::GET {
+            return StatusCode::METHOD_NOT_ALLOWED.into_response();
+        }
+        #[derive(serde::Deserialize)]
+        struct ImageQuery {
+            path: String,
+        }
+        let Ok(query) = axum::extract::Query::<ImageQuery>::try_from_uri(req.uri()) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        return match workspace::read_image(&app.data, id, &query.path) {
+            Ok((mime, bytes)) => ([("content-type", mime)], Body::from(bytes)).into_response(),
+            Err(_) => StatusCode::NOT_FOUND.into_response(),
+        };
     }
     if let ["projects", id, "events"] = parts.as_slice() {
         if method == Method::GET {

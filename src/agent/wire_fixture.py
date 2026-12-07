@@ -49,13 +49,15 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         assert "name: project-guides" in text and "name: vibe-workflow" in text
+        assert "[project-guides/guides/diagram-output-guide.md]" in text
+        assert all(f"`{tag}`" in text for tag in ("navigation", "state", "jobflow"))
         for tool in json.loads(text).get("tools", []):
             permitted = (self.server.provider == "gemini" and tool == {"functionDeclarations": []}) or (
                 self.server.provider == "codex" and tool.get("type") == "function" and tool.get("name") == "request_user_input")
             assert permitted, f"unexpected tool {tool.get('name')}"
-        got_guide = "[project-guides/guides/prd-writing-guide.md]" in text
+        got_guide = "[project-guides/guides/navigation-diagram-guide.md]" in text
         self.server.observed.append(got_guide)
-        reply = "fixture reply" if got_guide else '{"vibe_read_guides":["guides/prd-writing-guide.md"]}'
+        reply = "fixture reply" if got_guide else '{"vibe_read_guides":["guides/navigation-diagram-guide.md"]}'
         body=stream(self.server.provider,reply)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")

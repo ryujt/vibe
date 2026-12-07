@@ -200,6 +200,52 @@ pub fn project_path(data: &Path, id: &str) -> R<PathBuf> {
         false,
     )
 }
+pub(crate) fn read_image(data: &Path, id: &str, relative: &str) -> R<(&'static str, Vec<u8>)> {
+    use std::io::Read;
+    const LIMIT: u64 = 16 << 20;
+    if relative.contains('\\')
+        || relative
+            .split('/')
+            .any(|p| p.is_empty() || p.starts_with('.'))
+    {
+        return Err(INVALID.into());
+    }
+    let path = Path::new(relative);
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        _ => return Err(INVALID.into()),
+    };
+    let root = with(data, |c| bound(&c.projects[index(c, id)?]), false)?;
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = root.open_with(path, &options).map_err(err)?;
+    let meta = file.metadata().map_err(err)?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err(INVALID.into());
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(err)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(INVALID.into());
+    }
+    Ok((mime, bytes))
+}
+
 fn registration(data: &Path, name: &str, path: &str, reconnect: Option<&str>) -> R<Value> {
     let _g = LOCK.lock().map_err(err)?;
     let mut c = load(data)?;
