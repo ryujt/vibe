@@ -185,7 +185,7 @@ function setup(state) {
   }
   return (
     bar("시작 설정") +
-    '<main class="place"><div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p><small>선택한 에이전트에서 사용할 Vibe 스킬 6개를 설치할 수 있어요.</small></div><div class="scene">' +
+    '<main class="place"><div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p><small>선택한 에이전트에 project-guides와 vibe-workflow 스킬을 설치할 수 있어요.</small></div><div class="scene">' +
     rootSetting() +
     body +
     "</div></main>"
@@ -616,7 +616,7 @@ function bindSkillPanel(form, state) {
     if (installing) message.textContent = name + "에서 사용할 스킬을 설치하고 있습니다…";
     else if (failed) message.textContent = "스킬 설치를 마치지 못했습니다. 저장 위치의 쓰기 권한을 확인해 주세요.";
     else if (ready) {
-      message.textContent = name + "에 스킬 6개가 설치되었습니다.";
+      message.textContent = name + "에 스킬 2개가 설치되었습니다.";
       panel.insertAdjacentHTML("beforeend", link("프로젝트 보기", "projects", "empty", { agent: name }, "button primary"));
     } else message.textContent = "스킬이 설치되지 않았습니다.";
   }

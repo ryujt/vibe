@@ -1,0 +1,307 @@
+import { $, action, api, esc, errorText, link, mount, post, refresh, status } from "./ui.js";
+
+const titles = { requirements: "요구사항", flow: "사용자 흐름", system: "시스템 설계" };
+const drafts = new Map();
+const turns = new Map();
+const retryRequests = new Map();
+const notices = new Map();
+const rememberedChat = new Map();
+const preparing = new Set();
+const pendingDocuments = new Set();
+
+const composer = (label, hint, disabled = false) => `<form id="composer" class="composer"><textarea name="input" required rows="1" aria-label="${label}" placeholder="${hint}" ${disabled ? "disabled" : ""}></textarea><div class="row"><button class="primary" ${disabled ? "disabled" : ""}>보내기 ↑</button></div></form>`;
+const written = doc => Boolean(doc.content.trim());
+const feedback = '<div class="feedback plain" id="feedback" role="status"></div>';
+const chip = text => `<button type="button" data-fill="${esc(text)}">${esc(text)}</button>`;
+const suggestions = buttons => `<section class="actions" aria-label="다음에 할 수 있는 일"><h3>다음에 할 수 있는 일</h3><div class="row">${buttons}</div></section>`;
+
+function shell(ctx, content, title) {
+  const { base, project, chats, docs, section, id, agent } = ctx;
+  const activeLink = (label, path, selected) => `<a href="#${esc(path)}"${selected ? ' class="active" aria-current="page"' : ""}>${esc(label)}</a>`;
+  const history = chats.map(chat => activeLink(chat.name || "새 채팅", base + "/chats/" + encodeURIComponent(chat.id), section === "chats" && id === chat.id)).join("");
+  const tree = Object.entries(titles).map(([key, name]) => activeLink(name + (written(docs[key]) ? "" : " · 비어 있음"), base + "/documents/" + key, section === "documents" && key === id)).join("");
+  mount(section === "documents" ? "document" : "chat", title, `<div class="shell"><aside class="side" id="sidebar"><span class="brand">vibe</span>${link("← 프로젝트 목록", "/projects", "")}<div class="stack"><strong>${esc(project.name)}</strong><button id="new-chat">＋ 새 채팅</button><small id="chat-status" role="status"></small></div>
+  <div><p class="caption">대화 이력</p><nav aria-label="대화 이력">${history || "<small>첫 대화를 기다리는 중</small>"}</nav></div><div><p class="caption">설계 문서</p><details open><summary>프로젝트 설계</summary>${tree}</details></div><small class="last">${esc(agent.name)} 연결됨</small></aside>
+  <main class="workspace"><div class="top"><button type="button" id="menu" class="mobile-menu" aria-controls="sidebar" aria-expanded="false">메뉴</button><span>${esc(project.name)}　/　${section === "documents" ? "설계 문서" : "프로젝트 대화"}</span></div><div class="reading">${content}</div></main></div>`);
+  $("#menu").onclick = event => {
+    const open = $(".shell").classList.toggle("open");
+    event.currentTarget.setAttribute("aria-expanded", String(open));
+    if (open) $("#sidebar a").focus();
+  };
+  $("#new-chat").onclick = event => action(event.currentTarget, $("#chat-status"), "새 채팅 여는 중…", async () => {
+    const chat = await post(base + "/chats");
+    if (ctx.current()) location.hash = base + "/chats/" + encodeURIComponent(chat.id);
+  });
+}
+function bindComposer(key, submit) {
+  const form = $("#composer");
+  const field = form?.elements.input;
+  if (!field || field.disabled) return;
+  function resize() {
+    field.style.height = "auto";
+    field.style.height = field.scrollHeight + 2 + "px";
+  }
+  field.value = drafts.get(key) || "";
+  resize();
+  field.oninput = () => {
+    drafts.set(key, field.value);
+    resize();
+  };
+  document.querySelectorAll("[data-fill]").forEach(button => {
+    button.onclick = () => {
+      field.value = button.dataset.fill;
+      field.oninput();
+      field.focus();
+    };
+  });
+  form.onsubmit = event => {
+    event.preventDefault();
+    const input = field.value.trim();
+    if (input && !form.querySelector("button").disabled) submit(input);
+  };
+}
+function publish(key, notice) {
+  notices.set(key, notice);
+  if (location.hash === "#" + key) refresh();
+}
+function showNotice(key) {
+  const notice = notices.get(key);
+  if (notice) status($("#feedback"), notice.text, notice.failed);
+}
+async function sendTurn(key, input) {
+  if (turns.has(key)) return;
+  const controller = new AbortController();
+  const previous = retryRequests.get(key);
+  const requestId = previous?.input === input ? previous.requestId : crypto.randomUUID();
+  retryRequests.set(key, { input, requestId });
+  turns.set(key, { controller, input, id: requestId });
+  drafts.delete(key);
+  notices.delete(key);
+  refresh();
+  let notice;
+  try {
+    await post(key + "/turns", { input, requestId }, controller.signal);
+    retryRequests.delete(key);
+    notice = { text: "" };
+  } catch (error) {
+    drafts.set(key, input);
+    notice = controller.signal.aborted ? { text: "작업을 취소했어요. 요청을 수정하거나 다시 보낼 수 있어요." } : { failed: true, text: errorText(error) };
+  } finally {
+    turns.delete(key);
+    publish(key, notice);
+  }
+}
+function buildControls(build) {
+  if (build.approval) {
+    const { id, program, version, source, scope } = build.approval;
+    return `<div class="notice stack"><strong>${esc(program)} 설치 확인</strong><p>${esc(build.detail)}</p><small>버전 · ${esc(version)}<br>배포처 · ${esc(source)}<br>설치 범위 · ${esc(scope)}</small><div class="row"><button class="primary" data-decision="yes" data-id="${esc(id)}">${build.approval.recheck ? "설치 상태 다시 확인" : "설치하고 계속"}</button><button data-decision="no" data-id="${esc(id)}">지금은 건너뛰기</button></div></div>`;
+  }
+  return build.ready ? `<div class="notice row spread"><span>${esc(build.detail || "빌드 완료")}</span>${link("프로젝트 목록에서 실행", "/projects")}</div>` : "";
+}
+function bindBuild(ctx, key) {
+  const { base } = ctx;
+  const panel = $("#build-result");
+  const message = $("#feedback");
+  const submit = async (button, path, body) => {
+    const buttons = [$("#build"), ...panel.querySelectorAll("button")].filter(Boolean);
+    buttons.forEach(b => { b.disabled = true; });
+    await action(button, message, "빌드 요청을 처리하는 중…", async () => {
+      const build = await post(path, body);
+      if (!ctx.current()) return;
+      panel.innerHTML = buildControls(build);
+      status(message, build.approval || build.ready ? "" : build.detail);
+      if (build.ready) notices.delete(key);
+    });
+    buttons.forEach(b => { b.disabled = false; });
+  };
+  const build = $("#build");
+  if (build) build.onclick = () => submit(build, base + "/build", {});
+  panel.onclick = event => {
+    const button = event.target.closest("[data-decision]");
+    if (button) submit(button, base + "/build/decision", { id: button.dataset.id, approve: button.dataset.decision === "yes" });
+  };
+}
+function monitorJob(ctx, key, id) {
+  const stream = new EventSource("/api" + ctx.base + "/events");
+  let timer;
+  let checking = false;
+  async function poll() {
+    if (!ctx.current() || checking) return;
+    clearTimeout(timer);
+    checking = true;
+    try {
+      const jobs = await api(key + "/jobs", { signal: ctx.signal });
+      if (!ctx.current()) return;
+      const job = jobs?.find(entry => entry.id === id);
+      if (job && job.status !== "running" && !turns.has(key)) {
+        refresh();
+        return;
+      }
+    } catch (error) {
+      if (ctx.current()) status($("#feedback"), errorText(error), true);
+    } finally {
+      checking = false;
+      if (ctx.current()) timer = setTimeout(poll, 1500);
+    }
+  }
+  stream.addEventListener("project", event => {
+    let record;
+    try { record = JSON.parse(event.data); } catch { return; }
+    if (record.job === id && ["turn.completed", "turn.failed", "turn.cancelled", "turn.interrupted"].includes(record.type)) poll();
+  });
+  ctx.signal.addEventListener("abort", () => { stream.close(); clearTimeout(timer); }, { once: true });
+  timer = setTimeout(poll, 1500);
+}
+async function chatScreen(ctx) {
+  const { base, id, chats, agent, docs } = ctx;
+  const chat = chats.find(item => item.id === id);
+  if (!chat) {
+    if (id) throw new Error("대화를 찾을 수 없습니다.");
+    shell(ctx, '<div class="card"><h1>첫 대화를 시작하세요</h1><p>메뉴에서 새 채팅을 열어 주세요.</p></div>', "새 채팅");
+    return;
+  }
+  rememberedChat.set(base, id);
+  const key = base + "/chats/" + encodeURIComponent(id);
+  const [messages, jobs] = await Promise.all([api(key + "/messages"), api(key + "/jobs")]);
+  const latest = jobs?.[0];
+  const turn = turns.get(key) || jobs?.find(job => job.status === "running");
+  const build = turn ? {} : await api(base + "/build").catch(error => ({detail: errorText(error)}));
+  if (!ctx.current()) return;
+  const retry = latest && ["cancelled", "interrupted", "failed"].includes(latest.status);
+  if (!turn && retry && !drafts.has(key)) drafts.set(key, latest.input);
+  if (retry && retryRequests.get(key)?.requestId === latest.id) retryRequests.delete(key);
+  const thread = (messages || []).map(m => m.role === "user" ? `<p class="bubble plain">${esc(m.content)}</p>` :
+    `<div class="answer"><b>${esc(m.role === "assistant" ? agent.name : m.role)}</b><p class="plain">${esc(m.content)}</p></div>`).join("");
+  const currentDoc = Object.keys(titles).find(doc => !written(docs[doc])) || "requirements";
+  const prompts = chip(thread ? "다음에 어떤 기능을 추가하면 좋을까요?" : "무엇부터 정하면 좋을까요?") +
+    link(titles[currentDoc] + (written(docs[currentDoc]) ? " 확인하기" : " 문서 만들기"), base + "/documents/" + currentDoc) +
+    '<button type="button" id="build">빌드하기</button>';
+  const waiting = turn ? `<p class="bubble plain">${esc(turn.input)}</p><div class="notice row spread" role="status"><span>답변 작성 중…</span><button id="cancel">작업 취소</button></div>` : "";
+  shell(ctx, `<div class="chat-history"><header><h1>${esc(chat.name || "새 채팅")}</h1></header><section class="dialogue" aria-label="대화 내용">${thread || (turn ? "" : '<div class="card"><h2>무엇을 만들고 싶나요?</h2><p class="mute">사용할 사람과 필요한 기능을 한 문장으로 알려주세요.</p></div>')}</section>${waiting}
+  <div id="build-result">${buildControls(build)}</div>${feedback}${turn ? "" : suggestions(prompts)}</div>${composer("프로젝트에 보낼 메시지", "만들거나 수정하고 싶은 내용을 적으세요.", Boolean(turn))}`, chat.name || "새 채팅");
+  bindBuild(ctx, key);
+  bindComposer(key, input => sendTurn(key, input));
+  if (turn) {
+    $("#cancel").onclick = event => action(event.currentTarget, $("#feedback"), "작업 취소 요청 중…", async () => {
+      await post(key + "/jobs/" + encodeURIComponent(turn.id) + "/cancel");
+      turn.controller?.abort();
+      if (ctx.current()) refresh();
+    });
+    monitorJob(ctx, key, turn.id);
+  }
+  if (!turn && retry) {
+    const reason = { failed: "작업을 완료하지 못했어요.", interrupted: "프로그램이 종료되어 작업이 중단됐어요.", cancelled: "작업을 취소했어요." }[latest.status];
+    status($("#feedback"), [reason, latest.error, "요청을 수정하거나 다시 보낼 수 있어요."].filter(Boolean).join(" "), latest.status === "failed");
+  } else showNotice(key);
+  const history = $(".chat-history");
+  history.scrollTop = history.scrollHeight;
+}
+
+function renderDocument(content) {
+  const blocks = [];
+  let code = null;
+  let paragraph = [];
+  let items = [];
+  function flush() {
+    if (paragraph.length) blocks.push(`<p class="plain">${esc(paragraph.join("\n"))}</p>`);
+    if (items.length) blocks.push(`<ul>${items.map(item => `<li>${esc(item)}</li>`).join("")}</ul>`);
+    paragraph = [];
+    items = [];
+  }
+  for (const line of content.split(/\r?\n/)) {
+    if (/^```/.test(line)) {
+      flush();
+      if (code === null) code = [];
+      else {
+        blocks.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+        code = null;
+      }
+    } else if (code !== null) code.push(line);
+    else if (/^#{1,6}\s/.test(line)) {
+      flush();
+      const level = Math.min(6, line.match(/^#+/)[0].length + 1);
+      blocks.push(`<h${level}>${esc(line.replace(/^#+\s+/, ""))}</h${level}>`);
+    } else if (/^[-*]\s/.test(line)) {
+      if (paragraph.length) flush();
+      items.push(line.slice(2));
+    } else if (!line.trim()) flush();
+    else {
+      if (items.length) flush();
+      paragraph.push(line);
+    }
+  }
+  flush();
+  if (code !== null) blocks.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+  return blocks.join("");
+}
+
+async function documentScreen(ctx) {
+  const { base, chats, id, docs } = ctx;
+  const doc = docs[id];
+  if (!doc) throw new Error("문서를 찾을 수 없습니다.");
+  const key = base + "/documents/" + encodeURIComponent(id);
+  const name = titles[id];
+  const exists = written(doc);
+  const ask = preparing.has(key);
+  const busy = pendingDocuments.has(key);
+  const chatID = rememberedChat.get(base) || chats[0]?.id;
+  const back = chatID ? base + "/chats/" + encodeURIComponent(chatID) : base;
+  const body = exists ? `<article class="paper"><small>개정 ${esc(doc.revision.slice(0, 12))}</small>${renderDocument(doc.content)}</article>` :
+    ask ? '<div class="notice">무엇을 만들까요? 누가 어떤 상황에서 쓸지 알려주시면 첫 문서를 작성할게요.</div>' :
+      `<div class="notice stack"><strong>아직 작성된 내용이 없어요</strong><p>이 문서를 생성할까요?</p><div class="row"><button class="primary" id="create-doc">문서 생성</button>${link("돌아가기", back)}</div></div>`;
+  const records = (doc.history || []).map(entry => `<li><p class="plain">${esc(entry.input)}</p><small>${esc(({ saved: "저장됨", unchanged: "변경 없음", conflict: "충돌" })[entry.status] || entry.status)} · 개정 ${esc(entry.revision?.slice(0, 12))}</small></li>`).join("");
+  const history = records ? `<details class="card"><summary>문서 요청 이력</summary><ol>${records}</ol></details>` : "";
+  const candidate = doc.draft ? `<details class="card"><summary>충돌로 보존된 문서 초안</summary><small>기준 개정 ${esc(doc.draftRevision?.slice(0, 12))}</small><div class="plain">${esc(doc.draft)}</div></details>` : "";
+  shell(ctx, `<header><h1>${name}</h1>${exists ? '<button id="update-doc">업데이트</button>' : ""}</header>${body}${candidate}${history}${feedback}
+  ${exists ? suggestions(chip("첫 화면의 표시 항목을 더 자세히 써 주세요") + chip("수정할 내용을 함께 확인해 주세요")) : ""}
+  ${composer("문서에 보낼 메시지", exists ? "이 문서에서 수정할 내용을 적으세요." : ask ? "만들고 싶은 것을 알려주세요." : "문서를 생성하면 여기서 대화할 수 있어요.", busy || (!exists && !ask))}`, name);
+  const generate = async input => {
+    if (pendingDocuments.has(key)) return;
+    pendingDocuments.add(key);
+    notices.set(key, { text: "문서를 작성하는 중…" });
+    refresh();
+    let notice;
+    try {
+      await post(key + "/generate", { input, revision: doc.revision });
+      drafts.delete(key);
+      preparing.delete(key);
+      notice = { text: exists ? "문서에 반영했어요." : "첫 문서를 작성했어요." };
+    } catch (error) {
+      notice = { failed: true, text: error.status === 409 && /문서.*변경|충돌/.test(errorText(error)) ? errorText(error) + " 요청 초안을 보존했어요. 최신 본문을 확인하고 다시 요청하세요." : errorText(error) };
+    } finally {
+      pendingDocuments.delete(key);
+      publish(key, notice);
+    }
+  };
+  if (busy) {
+    document.querySelectorAll("#update-doc, #create-doc").forEach(b => { b.disabled = true; });
+  } else {
+    const create = $("#create-doc");
+    if (create) create.onclick = () => action(create, $("#feedback"), "기존 요구사항 확인 중…", async () => {
+      let requirement = docs.requirements.content.trim();
+      const ordered = [chatID, ...chats.map(chat => chat.id)].filter(Boolean);
+      for (const candidate of new Set(ordered)) {
+        if (requirement || !ctx.current()) break;
+        const messages = await api(base + "/chats/" + encodeURIComponent(candidate) + "/messages");
+        requirement = (messages || []).filter(m => m.role === "user").map(m => m.content).join("\n").slice(-8000);
+      }
+      if (!ctx.current()) return;
+      if (requirement) return generate("다음 요구사항을 바탕으로 문서를 작성해 주세요.\n" + requirement);
+      preparing.add(key);
+      refresh();
+    });
+    const update = $("#update-doc");
+    if (update) update.onclick = () => generate("프로젝트의 현재 상태와 요구사항을 반영해 이 문서를 업데이트해 주세요.");
+    bindComposer(key, generate);
+  }
+  showNotice(key);
+}
+export async function workspace(ctx) {
+  const entries = await Promise.all(Object.keys(titles).map(async key =>
+    [key, await api(ctx.base + "/documents/" + key)]));
+  if (!ctx.current()) return;
+  ctx.docs = Object.fromEntries(entries);
+  if (ctx.section === "documents") return documentScreen(ctx);
+  if (!ctx.section || ctx.section === "chats") return chatScreen(ctx);
+  throw new Error("화면을 찾을 수 없습니다.");
+}

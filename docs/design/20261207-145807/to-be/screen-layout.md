@@ -32,7 +32,7 @@ AgentRows V InstalledAgents, MissingAgents, SkillStatusAndInstall
 | `none` · 로컬 도구 없음 | 재탐색 결과 0개 | 세 도구 모두 미설치로 표시한다. 내장 항목은 준비 중으로 비활성화하며 로컬 CLI 설치 후 다시 확인할 수 있다. | [열기](details/screens/setup.html#none) | 1차 설계 |
 | `builtin` · 내장 준비 중 | 준비 중 안내 장면 직접 열기 | 로컬 도구 선택 목록으로 돌아간다. | [열기](details/screens/setup.html#builtin) | 1차 설계 |
 | `installing` · 스킬 설치 중 | 로컬 도구 선택 후 스킬 설치 | 제공 스킬 전체 설치 진행을 표시한다. | [열기](details/screens/setup.html#installing) | 1차 설계 |
-| `skills` · 설치 완료 | 번들 설치 검증 성공 | 여섯 스킬 확인 후 프로젝트 목록으로 진행한다. | [열기](details/screens/setup.html#skills) | 1차 설계 |
+| `skills` · 설치 완료 | 번들 설치 검증 성공 | 두 스킬 확인 후 프로젝트 목록으로 진행한다. | [열기](details/screens/setup.html#skills) | 1차 설계 |
 | `skill-error` · 설치 복구 | 쓰기 권한 문제 등으로 일부 설치 실패 | 저장 위치를 확인한 후 설치 다시 시도 또는 도구 재선택. | [열기](details/screens/setup.html#skill-error) | 1차 설계 |
 
 <a id="projects"></a>

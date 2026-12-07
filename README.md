@@ -1,7 +1,35 @@
-# vibe
+# Vibe
 
-비개발자가 웹에서 대화로 로컬 프로젝트를 만들고 실행하는 Rust 앱의 1차 설계입니다.
+Vibe는 설치된 Claude Code, Codex CLI 또는 Gemini CLI를 사용해 대화로 정적 웹 앱을 만들고 실행하는 로컬 Go 앱입니다. 브라우저에서 프로젝트를 만들고, 요구사항과 설계 문서를 고치고, 생성한 웹 앱을 별도 창으로 열 수 있습니다.
 
-- [TO-BE 설계서](docs/design/20261207-145807/to-be/system-design-to-be.md)
-- [첫 실행 화면 시안](docs/design/20261207-145807/to-be/details/screens/setup.html) — 저장소를 내려받아 브라우저에서 열면 에이전트 선택부터 체험할 수 있습니다.
-- [시나리오와 인수 기준](docs/design/20261207-145807/to-be/scenario-state-analysis.md)
+## macOS 설치본 만들기
+
+Go 1.25.4 이상, Python 3, Xcode Command Line Tools와 `project-guides` 작업 폴더가 필요합니다.
+
+```sh
+./scripts/package-macos.sh
+```
+
+패키징 스크립트는 상위 디렉터리에서 `project-guides`를 찾습니다. 다른 위치에 있으면 `VIBE_PROJECT_GUIDES=/path/to/project-guides ./scripts/package-macos.sh`로 지정하세요. **빌드할 때마다 원본 작업 폴더의 설치기로 스킬을 새로 추출**합니다. 커밋하기 전의 가이드 수정도 반영되며, 원본을 찾지 못하면 빌드를 중단합니다.
+
+현재 Mac의 아키텍처에 맞는 `dist/Vibe-macOS-arm64.pkg` 또는 `dist/Vibe-macOS-x86_64.pkg`가 생성됩니다. 패키지를 열어 설치한 뒤 응용 프로그램의 **Vibe**를 실행하세요. Dock에서 다시 누르면 브라우저가 열리고 Vibe 메뉴에서 앱을 종료할 수 있습니다. 로컬 빌드는 앱에 ad-hoc 서명을 적용합니다. 외부 배포용 Developer ID 서명과 Apple 공증은 별도입니다.
+
+## 처음 사용하기
+
+1. 지원 CLI 하나를 설치하고 제공자 계정에 로그인합니다. 설정에서 저장 폴더와 에이전트를 선택한 뒤 **스킬 설치**를 누릅니다. Vibe는 앱 데이터 폴더에 `project-guides`와 `vibe-workflow` 두 개를 설치하고 각 파일의 해시를 확인합니다.
+2. **프로젝트 보기 → 새 프로젝트 만들기**에서 이름을 입력합니다. 기본 위치는 `~/Documents/Vibe/Projects`이며, 실제 폴더 이름은 프로젝트마다 발급되는 UUID입니다. 기존 프로젝트 폴더도 연결할 수 있습니다.
+3. 새 채팅에 만들 웹 앱을 설명합니다. Vibe는 선택한 모델 서비스에 요청과 관련 대화·문서·웹 소스 내용을 전달합니다. 에이전트의 HTML·CSS·JavaScript 변경안을 확인하고 프로젝트에 저장하며, 완료된 답변에 변경 파일 목록을 표시합니다.
+4. 사이드바에서 요구사항·사용자 흐름·시스템 설계를 열어 생성하거나 수정합니다. 문서 파일은 프로젝트의 `docs/`에 저장됩니다.
+5. **빌드하기**를 누른 뒤 목록에서 **실행**을 누릅니다. 지원하는 실행 형식은 프로젝트 루트의 `index.html`을 진입점으로 하는 정적 웹 앱입니다. 외부 JavaScript 파일은 Node.js 22 이상으로 구문을 검사합니다. 지원하는 macOS에서 Node.js가 없으면 설치할 버전과 위치를 확인하고 승인할 수 있습니다. 미리보기는 검증된 산출물을 별도 루프백 주소에서 제공합니다.
+
+## 소스에서 실행하고 검증하기
+
+```sh
+go run .
+go test -race ./...
+go vet ./...
+```
+
+`go run . -no-open -data /path/to/data`로 자동 브라우저 실행을 끄고 저장 위치를 지정할 수 있습니다. 명령줄에 표시되는 일회용 주소로 접속하세요. 개발 실행에는 저장소에 포함된 스킬 스냅샷을 사용합니다. 개발용 스냅샷도 갱신하려면 `python3 scripts/sync-skills.py /path/to/project-guides`를 실행하세요.
+
+[설계 본문](docs/design/20261207-145807/to-be/system-design-to-be.md) · [상태별 인수 기준](docs/design/20261207-145807/to-be/scenario-state-analysis.md) · [검증 이력](tests/test-history/)
