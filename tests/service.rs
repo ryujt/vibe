@@ -219,3 +219,10 @@ async fn headless_setup_turn_build_preview_and_restart() {
 #[cfg(target_os = "macos")]
 #[path = "cases/smartmd.rs"]
 mod smartmd;
+
+#[cfg(target_os = "macos")]
+#[path = "cases/webkit.rs"]
+mod webkit;
+
+#[path = "cases/startup.rs"]
+mod startup;

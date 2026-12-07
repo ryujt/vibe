@@ -18,8 +18,8 @@ fn receipt_migration_integrity_and_repair() {
     )
     .unwrap();
     let mut receipt = Receipt::read(base).unwrap();
-    assert!(receipt.select(base, "codex", false).is_err());
-    receipt.select(base, "codex", true).unwrap();
+    assert!(receipt.prepare(base, "claude", BundleAction::Use).is_err());
+    receipt.prepare(base, "codex", BundleAction::Use).unwrap();
     assert!(!legacy.exists());
     let first = receipt.bundles["codex"].clone();
     let verified = receipt.load(base, "codex").unwrap();
@@ -50,7 +50,7 @@ fn receipt_migration_integrity_and_repair() {
     assert_eq!(value.as_array().unwrap().len(), 2);
     fs::write(manifest, serde_json::to_vec(&value).unwrap()).unwrap();
     let mut receipt = Receipt::read(base).unwrap();
-    receipt.select(base, "codex", true).unwrap();
+    receipt.prepare(base, "codex", BundleAction::Use).unwrap();
     assert_eq!(first, receipt.bundles["codex"]);
     fs::write(
         base.join(&first)
@@ -59,7 +59,7 @@ fn receipt_migration_integrity_and_repair() {
     )
     .unwrap();
     assert!(receipt.load(base, "codex").is_err());
-    receipt.select(base, "codex", true).unwrap();
+    receipt.prepare(base, "codex", BundleAction::Use).unwrap();
     assert_ne!(first, receipt.bundles["codex"]);
     assert!(!base.join(&first).exists());
 }

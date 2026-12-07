@@ -5,8 +5,8 @@
 ## N1. 에이전트를 선택하고 다음 시작에는 목록으로 진입한다
 
 ```navigation
-(start_app) --> Setup : 최초 실행 또는 저장된 에이전트 사용 불가
-(start_app) --> Projects : 에이전트와 설치 스킬이 준비됨
+(start_app) --> Setup : 선택한 에이전트의 설치 기록 없음
+(start_app) --> Projects : 선택한 에이전트의 설치 기록 있음
 Setup --> (probe_agents) : 다시 확인
 (probe_agents) --> Setup(None) : 로컬 에이전트 없음
 (probe_agents) --> Setup : 사용 가능한 로컬 에이전트 발견
@@ -21,7 +21,7 @@ Setup(SkillError) --> Setup(Installing) : 다시 시도
 Setup(Skills) --> Projects : 프로젝트 보기
 ```
 
-Installing·Skills·SkillError는 설정 화면 하단의 상태다. 선택한 에이전트와 두 목록은 유지된다. 완료 후 ‘프로젝트 보기’를 누르면 목록을 열며, 다음 시작에는 준비 상태를 확인해 목록으로 진입한다.
+Installing·Skills·SkillError는 설정 화면 하단의 상태다. 선택한 에이전트와 두 목록은 유지된다. 완료 후 ‘프로젝트 보기’를 누르면 목록을 열며, 다음 시작에는 저장된 선택과 설치 기록으로 목록을 연다. CLI 상태는 설정에서 확인하며 이미 설치한 스킬은 필요할 때 최신 번들로 갱신한다.
 
 ### 화면 확인 링크
 

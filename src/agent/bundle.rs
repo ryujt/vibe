@@ -11,7 +11,14 @@ use std::{
 
 include!(concat!(env!("OUT_DIR"), "/skills.rs"));
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum BundleAction {
+    Use,
+    Select,
+    Install,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Receipt {
     pub selected: String,
@@ -47,13 +54,33 @@ impl Receipt {
         load(&base.join(generation))
     }
 
-    pub fn select(&mut self, base: &Path, id: &str, install: bool) -> Result<(), String> {
-        let previous = self.bundles.get(id).cloned();
-        let staged = match self.load(base, id) {
-            Ok(_) => None,
-            Err(_) if install => Some(stage(base)?),
+    pub fn configured(&self, id: &str) -> bool {
+        self.bundles
+            .get(id)
+            .is_some_and(|name| valid_generation(name))
+    }
+
+    // An existing installation authorizes refreshing its app-managed files.
+    // Updating a bundle for another provider must preserve the active selection.
+    pub fn prepare(
+        &mut self,
+        base: &Path,
+        id: &str,
+        action: BundleAction,
+    ) -> Result<Bundle, String> {
+        let (bundle, staged) = match self.load(base, id) {
+            Ok(bundle) => (bundle, None),
+            Err(_) if action == BundleAction::Install || self.configured(id) => {
+                let (dir, bundle) = stage(base)?;
+                (bundle, Some(dir))
+            }
             Err(e) => return Err(e),
         };
+        if staged.is_none() && (action == BundleAction::Use || self.selected == id) {
+            return Ok(bundle);
+        }
+        let mut updated = self.clone();
+        let mut previous = None;
         if let Some(dir) = &staged {
             let name = dir
                 .path()
@@ -61,10 +88,13 @@ impl Receipt {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();
-            self.bundles.insert(id.into(), name);
+            previous = updated.bundles.insert(id.into(), name);
         }
-        self.selected = id.into();
-        self.write(base)?;
+        if action != BundleAction::Use {
+            updated.selected = id.into();
+        }
+        updated.write(base)?;
+        *self = updated;
         if let Some(dir) = staged {
             let _ = dir.keep();
             if let Some(old) =
@@ -73,7 +103,7 @@ impl Receipt {
                 let _ = fs::remove_dir_all(base.join(old));
             }
         }
-        Ok(())
+        Ok(bundle)
     }
 }
 
@@ -173,7 +203,7 @@ fn load(dir: &Path) -> Result<Bundle, String> {
     })
 }
 
-fn stage(base: &Path) -> Result<tempfile::TempDir, String> {
+fn stage(base: &Path) -> Result<(tempfile::TempDir, Bundle), String> {
     let dir = super::private_temp("bundle-", Some(base))?;
     for (name, contents) in assets() {
         let target = dir.path().join(name);
@@ -182,6 +212,6 @@ fn stage(base: &Path) -> Result<tempfile::TempDir, String> {
     }
     let manifest = serde_json::to_vec_pretty(&*MANIFEST).map_err(display)?;
     fs::write(dir.path().join("manifest.json"), manifest).map_err(display)?;
-    load(dir.path())?;
-    Ok(dir)
+    let bundle = load(dir.path())?;
+    Ok((dir, bundle))
 }

@@ -10,7 +10,7 @@ function bindPicker(form, name) {
     status(form.querySelector(".feedback"), "");
   });
 }
-export async function setup(agents, current, invalidate, lastWorkspace) {
+export async function setup(agents, current, lastWorkspace) {
   const settings = await api("/settings");
   if (!current()) return;
   const missing = agents.filter(agent => !agent.installed);
@@ -26,7 +26,7 @@ export async function setup(agents, current, invalidate, lastWorkspace) {
     }).join("");
     return `<section class="agent-group"><h2>${title}</h2>${rows ? `<div class="list">${rows}</div>` : empty}</section>`;
   }
-  const header = agents.some(a => a.selected && a.ready)
+  const header = agents.some(a => a.selected)
     ? link(lastWorkspace ? "작업으로 돌아가기" : "프로젝트 목록", lastWorkspace || "/projects") : "";
   show("setup", "시작 설정", `<div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p></div>
   <div class="scene"><form class="card stack" id="root-form"><label class="field">프로젝트 저장 폴더<input required name="root" value="${esc(settings.root)}"></label><small>폴더를 선택하거나 경로를 입력하세요. 새 프로젝트부터 적용됩니다.</small><div class="row"><button type="button" data-picker>폴더 선택</button><button>저장</button>${feedback}</div></form>
@@ -66,11 +66,9 @@ export async function setup(agents, current, invalidate, lastWorkspace) {
     await action(button, message, agent.ready ? "연결 중…" : agent.name + "에 스킬을 설치하는 중…", async () => {
       if (agent.ready) {
         await post("/agents/select", { agent: agent.id });
-        invalidate();
         if (current()) location.hash = "/projects";
       } else {
         const verified = await post("/skills", { agent: agent.id });
-        invalidate();
         if (!verified?.ready) throw new Error("스킬 설치를 확인하지 못했어요. 다시 시도해 주세요.");
         Object.assign(agent, verified);
         const radio = form.querySelector("input:checked");
@@ -83,7 +81,7 @@ export async function setup(agents, current, invalidate, lastWorkspace) {
 }
 
 export async function projects(agent, scene, current, existing, reason) {
-  const header = `<div class="row"><span class="mute">${esc(agent.name)} 연결됨</span>${link("설정", "/setup")}</div>`;
+  const header = `<div class="row"><span class="mute">선택한 에이전트 · ${esc(agent.name)}</span>${link("설정", "/setup")}</div>`;
   const choices = link("새 프로젝트 만들기", "/projects/create", "button primary") + link("기존 폴더 연결", "/projects/connect");
   if (scene) {
     const create = scene === "create";

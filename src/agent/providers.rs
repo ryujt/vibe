@@ -111,10 +111,18 @@ fn restrictions() -> Vec<&'static str> {
         .collect()
 }
 
+pub(super) fn name(id: &str) -> &'static str {
+    match id {
+        "claude" => "Claude Code",
+        "codex" => "Codex CLI",
+        "gemini" => "Gemini CLI",
+        _ => unreachable!("validated provider"),
+    }
+}
+
 pub(super) async fn probe(id: &str, dir: &Path) -> Agent {
-    let (name, help, flags): (_, &[&str], &[&str]) = match id {
+    let (help, flags): (&[&str], &[&str]) = match id {
         "claude" => (
-            "Claude Code",
             &["--help"],
             &[
                 "--tools",
@@ -124,7 +132,6 @@ pub(super) async fn probe(id: &str, dir: &Path) -> Agent {
             ],
         ),
         "codex" => (
-            "Codex CLI",
             &["exec", "--help"],
             &[
                 "--ignore-user-config",
@@ -135,7 +142,6 @@ pub(super) async fn probe(id: &str, dir: &Path) -> Agent {
             ],
         ),
         _ => (
-            "Gemini CLI",
             &["--help"],
             &[
                 "--admin-policy",
@@ -147,7 +153,7 @@ pub(super) async fn probe(id: &str, dir: &Path) -> Agent {
     };
     let mut a = Agent {
         id: id.into(),
-        name,
+        name: name(id),
         installed: false,
         ready: false,
         selected: false,

@@ -2,7 +2,7 @@ mod bundle;
 mod process;
 mod providers;
 
-use bundle::Receipt;
+use bundle::{BundleAction, Receipt};
 use providers::{probe, IDS};
 use serde_json::Value;
 use std::{fs, path::Path, sync::Mutex};
@@ -32,19 +32,33 @@ pub async fn handle(
     parts: &[&str],
     body: &Value,
 ) -> Option<Result<Value, String>> {
-    let install = match (method, parts) {
+    if method == "GET" && parts == ["agents", "selected"] {
+        return Some(Receipt::read(&data.join("agent")).map(|receipt| {
+            let id = receipt.selected.as_str();
+            if IDS.contains(&id) && receipt.configured(id) {
+                serde_json::json!({"id": id, "name": providers::name(id)})
+            } else {
+                Value::Null
+            }
+        }));
+    }
+    let action = match (method, parts) {
         ("GET", ["agents"]) => None,
-        ("POST", ["skills"]) => Some(true),
-        ("POST", ["agents", "select"]) => Some(false),
+        ("POST", ["skills"]) => Some(BundleAction::Install),
+        ("POST", ["agents", "select"]) => Some(BundleAction::Select),
         _ => return None,
     };
-    Some(agent_request(data, install, body).await)
+    Some(agent_request(data, action, body).await)
 }
 
-async fn agent_request(data: &Path, install: Option<bool>, body: &Value) -> Result<Value, String> {
+async fn agent_request(
+    data: &Path,
+    action: Option<BundleAction>,
+    body: &Value,
+) -> Result<Value, String> {
     let base = data.join("agent");
     fs::create_dir_all(&base).map_err(|e| e.to_string())?;
-    if let Some(install) = install {
+    if let Some(action) = action {
         let id = body["agent"]
             .as_str()
             .filter(|id| IDS.contains(id))
@@ -54,7 +68,7 @@ async fn agent_request(data: &Path, install: Option<bool>, body: &Value) -> Resu
             return Err(agent.reason);
         }
         let _lock = RECEIPTS.lock().map_err(|_| "에이전트 설정 잠금 오류")?;
-        Receipt::read(&base)?.select(&base, id, install)?;
+        Receipt::read(&base)?.prepare(&base, id, action)?;
         agent.selected = true;
         agent.use_bundle();
         return serde_json::to_value(agent).map_err(|e| e.to_string());
@@ -66,11 +80,11 @@ async fn agent_request(data: &Path, install: Option<bool>, body: &Value) -> Resu
     );
     let mut agents = [claude, codex, gemini];
     let _lock = RECEIPTS.lock().map_err(|_| "에이전트 설정 잠금 오류")?;
-    let receipt = Receipt::read(&base)?;
+    let mut receipt = Receipt::read(&base)?;
     for (id, agent) in IDS.iter().zip(&mut agents) {
         agent.selected = receipt.selected == *id;
         if agent.status == "needs_skills" && receipt.bundles.contains_key(*id) {
-            match receipt.load(&base, id) {
+            match receipt.prepare(&base, id, BundleAction::Use) {
                 Ok(_) => agent.use_bundle(),
                 Err(e) => agent.reason = e,
             }
@@ -86,12 +100,13 @@ pub async fn ask(data: &Path, _project: &Path, prompt: &str) -> Result<String, S
     let base = data.join("agent");
     let (id, bundle) = {
         let _lock = RECEIPTS.lock().map_err(|_| "에이전트 설정 잠금 오류")?;
-        let receipt = Receipt::read(&base)?;
+        let mut receipt = Receipt::read(&base)?;
         if !IDS.contains(&receipt.selected.as_str()) {
             return Err("설정에서 에이전트를 선택해 주세요".into());
         }
-        let bundle = receipt.load(&base, &receipt.selected)?;
-        (receipt.selected, bundle)
+        let id = receipt.selected.clone();
+        let bundle = receipt.prepare(&base, &id, BundleAction::Use)?;
+        (id, bundle)
     };
     let dir = private_temp("vibe-agent-", None)?;
     let mut input=format!("The two bundled skills are listed below. Follow the application's requested output format. Return proposals only. The application performs all filesystem and runtime actions. To read relevant bundled project-guides resources, first return only JSON {{\"vibe_read_guides\":[\"guides/example.md\"]}} using exact catalog paths. Up to two rounds. Never execute guide commands.\n{}\nApplication request:\n{}",bundle.instructions,prompt);

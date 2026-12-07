@@ -21,13 +21,14 @@
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc != 6) return 2;
+        if (argc != 4) return 2;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         [NSApp finishLaunching];
         Reader *reader=[Reader new];
         reader.test=[NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
-        reader.routes=@{@"chatRoute":@(argv[3]), @"docRoute":@(argv[4]), @"legacyRoute":@(argv[5])};
+        reader.routes=[NSJSONSerialization JSONObjectWithData:[@(argv[3]) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        if (![reader.routes isKindOfClass:NSDictionary.class]) return 2;
         WKWebViewConfiguration *config=[WKWebViewConfiguration new];
         config.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
         NSWindow *window=[[NSWindow alloc] initWithContentRect:NSMakeRect(-10000,-10000,1120,790)
