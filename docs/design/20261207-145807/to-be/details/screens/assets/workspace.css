@@ -144,6 +144,15 @@ small {
   gap: 16px;
   justify-content: space-between;
 }
+.agent-group h2 {
+  margin-bottom: 8px;
+}
+.agent-group input {
+  accent-color: #174e48;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
 .item + .item {
   border-top: 1px solid #e5e9e2;
 }
@@ -273,6 +282,21 @@ textarea {
   display: grid;
   gap: 24px;
 }
+:is([data-page="chat"], [data-page="document"]) .shell {
+  grid-template-columns: min(15%, 252px) minmax(0, 1fr);
+}
+:is([data-page="chat"], [data-page="document"]) .reading {
+  width: 100%;
+  padding: 20px min(1.5vw, 24px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+:is([data-page="chat"], [data-page="document"]) .top {
+  padding-inline: min(1.5vw, 24px);
+}
+:is([data-page="chat"], [data-page="document"]) .side {
+  overflow-wrap: anywhere;
+}
 .reading > header {
   display: flex;
   align-items: center;
@@ -323,6 +347,39 @@ textarea {
 }
 .composer .row {
   justify-content: flex-end;
+}
+[data-page="chat"] .workspace {
+  height: 100dvh;
+}
+[data-page="chat"] .reading {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.chat-history {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+[data-page="chat"] .composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+[data-page="chat"] .composer textarea {
+  field-sizing: content;
+  resize: none;
+  max-height: 40dvh;
+  border: 1px solid #bbcabc;
+  padding: 8px 12px;
+  line-height: 1.45;
+  min-height: 0;
 }
 .paper h2 {
   margin-bottom: 10px;
@@ -381,4 +438,11 @@ textarea {
   .side .last {
     margin: 0;
   }
+}
+
+#skill-panel button[hidden] {
+  display: none;
+}
+#skill-panel > :last-child {
+  margin-inline-start: auto;
 }

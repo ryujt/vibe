@@ -8,7 +8,32 @@
   <script defer src="assets/workspace.js"></script>
 </head>
 <body data-page="setup">
-  <div id="app"></div>
+  <div id="app">
+<header class="bar"><span class="brand">vibe</span><span class="mute">시작 설정</span></header>
+<main class="place">
+<div class="intro">
+<h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p><small>선택한 에이전트에서 사용할 Vibe 스킬 6개를 설치할 수 있어요.</small></div>
+<div class="scene">
+<form class="card stack" id="root-setting">
+<label class="field">프로젝트 저장 폴더<input name="root" list="root-choices" required="" value="~/Documents/Vibe/Projects"></label><datalist id="root-choices"><option value="~/Documents/Vibe/Projects"></option><option value="~/Developer/Vibe/Projects"></option></datalist><small>목록에서 선택하거나 원하는 폴더 경로를 입력하세요. 새 프로젝트부터 적용됩니다.</small>
+<div class="row"><button>저장</button><span role="status"></span></div>
+</form>
+<form id="agent-choice" class="stack">
+<section class="agent-group">
+<h2>설치된 에이전트</h2>
+<div class="list">
+<label class="item"><span><b>Claude</b><small>연결 가능 · 로그인은 첫 요청에서 확인</small></span><input type="radio" name="agent" value="Claude" required=""></label>
+<label class="item"><span><b>Codex</b><small>연결 가능 · 로그인은 첫 요청에서 확인</small></span><input type="radio" name="agent" value="Codex" required=""></label></div>
+</section>
+<section class="agent-group">
+<h2>설치되지 않은 에이전트</h2>
+<div class="list">
+<label class="item"><span><b>Gemini</b><small>미설치</small></span><input type="radio" name="agent" value="Gemini" disabled=""></label>
+<label class="item"><span><b>내장 에이전트</b><small>준비 중</small></span><input type="radio" name="agent" value="내장 에이전트" disabled=""></label></div>
+</section>
+<div class="notice row spread" id="skill-panel"><span role="status">스킬이 설치되지 않았습니다.</span><button class="primary" disabled>스킬 설치</button></div>
+</form></div>
+</main></div>
   <noscript>화면 예시를 보려면 브라우저에서 JavaScript를 켜 주세요.</noscript>
 </body>
 </html>

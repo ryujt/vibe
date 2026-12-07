@@ -8,7 +8,23 @@
   <script defer src="assets/workspace.js"></script>
 </head>
 <body data-page="projects">
-  <div id="app"></div>
+  <div id="app">
+<header class="bar"><span class="brand">vibe</span>
+<div class="row"><span class="mute">Codex 연결됨</span><a class="button" href="setup.html#choose">설정</a></div></header>
+<main class="place">
+<div class="intro row spread">
+<div>
+<h1>내 프로젝트</h1><p class="mute">이어서 만들 프로젝트를 선택하세요.</p></div>
+<div class="row"><a class="button primary" href="projects.html?from=list#create">새 프로젝트 만들기</a><a class="button" href="projects.html?from=list#connect">기존 폴더 연결</a></div></div>
+<div class="scene">
+<div class="list">
+<div class="item">
+<div class="row"><span class="disk">▤</span>
+<div><a class="project-name" href="chat.html?project=%EB%8F%99%EB%84%A4+%EC%82%B0%EC%B1%85+%EC%A7%80%EB%8F%84#history">동네 산책 지도</a><small>빌드 완료</small></div></div><a class="button" href="projects.html?project=%EB%8F%99%EB%84%A4+%EC%82%B0%EC%B1%85+%EC%A7%80%EB%8F%84#running">▷ 실행</a></div>
+<div class="item">
+<div class="row"><span class="disk">▤</span>
+<div><a class="project-name" href="chat.html?agent=Codex&amp;project=%EC%A3%BC%EB%A7%90+%EB%8F%85%EC%84%9C+%EA%B8%B0%EB%A1%9D&amp;fresh=yes&amp;fixture=examples&amp;build=none#new">주말 독서 기록</a><small>빌드 전 · 대화에서 빌드하세요</small></div></div><button disabled="" aria-label="먼저 빌드해 주세요">▷ 실행</button></div></div></div>
+</main></div>
   <noscript>화면 예시를 보려면 브라우저에서 JavaScript를 켜 주세요.</noscript>
 </body>
 </html>

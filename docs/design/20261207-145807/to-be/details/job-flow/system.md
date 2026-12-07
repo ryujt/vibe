@@ -16,9 +16,11 @@ Runtime.message.준비상태조회 --> Workspace.message.도구준비상태
 Workspace.message.도구준비상태 --> Workspace.진입판정
 Workspace.진입판정.도구준비필요 --> 화면.message.설정화면
 Workspace.진입판정.도구준비완료 --> 화면.message.프로젝트목록
-화면.On도구선택 --> Workspace.message.도구선택요청
-Workspace.message.도구선택요청 --> Runtime.message.도구연결요청
-Runtime.message.도구연결요청 --> Workspace.message.도구준비상태
+화면.On스킬설치 --> Workspace.message.스킬설치요청
+Workspace.message.스킬설치요청 --> Runtime.message.도구연결요청
+Runtime.message.도구연결요청 --> Workspace.message.설치결과
+Workspace.message.설치결과 --> 화면.message.설치상태표시
+화면.On프로젝트보기 --> Workspace.message.시작화면조회
 화면.On프로젝트선택또는생성 --> Workspace.message.프로젝트진입
 Workspace.message.프로젝트진입 --> Workspace.경로판정
 Workspace.경로판정.정상 --> 화면.message.대화이력과문서트리
@@ -29,13 +31,13 @@ Workspace.경로판정.열기불가 --> 화면.message.위치확인요청
 - **Workspace · 시작화면조회 → Runtime · 준비상태조회** — Workspace가 로컬 도구 탐색과 번들 설치 결과를 요청한다.
 - **Runtime · 준비상태조회 → Workspace · 도구준비상태** — Runtime은 선택값·사용 가능 여부·준비 실패 사유를 반환한다.
 - **Workspace · 도구준비상태 → Workspace · 진입판정** — 선택한 로컬 CLI에서 제공 스킬 전체를 쓸 수 있는지 판정한다.
-- **Workspace · 진입판정 [도구준비필요] → 화면 · 설정화면** — 최초 설정, 스킬 복구 또는 도구 재선택 중 해당 선택을 보인다. 내장 선택은 준비 중으로 표시한다.
+- **Workspace · 진입판정 [도구준비필요] → 화면 · 설정화면** — 최초 설정, 스킬 복구 또는 도구 재선택 중 해당 선택을 보인다. 내장 항목은 준비 중으로 비활성화한다.
 - **Workspace · 진입판정 [도구준비완료] → 화면 · 프로젝트목록** — Workspace가 보관한 프로젝트 이름과 Runtime의 빌드 상태를 합쳐 목록에 표시한다.
-- **화면 · 도구선택 → Workspace · 도구선택요청** — 선택한 종류를 보낸다.
-- **Workspace · 도구선택요청 → Runtime · 도구연결요청** — Runtime이 로컬 CLI에서 스킬들이 보이는지 확인하고 준비 상태를 돌려준다. 내장은 준비 중으로 응답한다.
-- **Runtime · 도구연결요청 → Workspace · 도구준비상태** — Workspace가 같은 진입 판정을 적용한다.
+- **화면 · 스킬설치 → Workspace · 스킬설치요청** — ‘스킬 설치’를 누르면 대상 CLI를 보낸다.
+- **Workspace · 스킬설치요청 → Runtime · 도구연결요청** — Runtime이 로컬 CLI에서 스킬들이 보이는지 확인하고 준비 상태를 돌려준다.
+- **Workspace · 설치결과 → 화면 · 설치상태표시** — Workspace가 Runtime의 결과를 전달해 설정 하단을 갱신한다. 완료 후 ‘프로젝트 보기’로 목록을 연다.
 - **화면 · 프로젝트선택또는생성 → Workspace · 프로젝트진입** — 사용자가 고른 폴더와 프로젝트의 연결을 확인한다.
-- **Workspace · 프로젝트진입 → Workspace · 경로판정** — 존재·쓰기 권한·기존 등록 여부를 점검한다. 새 프로젝트에는 충돌 없는 위치를 쓴다.
+- **Workspace · 프로젝트진입 → Workspace · 경로판정** — 존재·쓰기 권한·기존 등록 여부를 점검한다. 새 프로젝트는 저장 루트 아래에 UUID 폴더를 만들고 표시 이름을 별도로 등록한다.
 - **Workspace · 경로판정 [정상] → 화면 · 대화이력과문서트리** — 해당 프로젝트의 이력, 새 채팅, 문서 트리, 상태별 예시를 전달한다.
 - **Workspace · 경로판정 [열기불가] → 화면 · 위치확인요청** — 목록에서 폴더를 다시 연결할 수 있게 한다.
 

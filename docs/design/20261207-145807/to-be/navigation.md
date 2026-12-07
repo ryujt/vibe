@@ -11,16 +11,17 @@ Setup --> (probe_agents) : 다시 확인
 (probe_agents) --> Setup(None) : 로컬 에이전트 없음
 (probe_agents) --> Setup : 사용 가능한 로컬 에이전트 발견
 (probe_agents) --> Setup(Unavailable) : 로그인 필요 또는 호환 버전 없음
-Setup --> Setup(Builtin) : 내장 선택
-Setup(Builtin) --> Setup : 돌아가기
-Setup --> Setup(Installing) : 로컬 도구 선택
+Projects --> Setup : 설정 열기
+Setup --> Setup : 저장 루트 변경 또는 에이전트 선택
+Setup --> Setup(Skills) : 선택한 에이전트의 설치 완료 상태 복원
+Setup --> Setup(Installing) : 스킬 설치 누름
 Setup(Installing) --> Setup(Skills) : 전체 스킬 설치 확인
 Setup(Installing) --> Setup(SkillError) : 일부 설치 실패
 Setup(SkillError) --> Setup(Installing) : 다시 시도
 Setup(Skills) --> Projects : 프로젝트 보기
 ```
 
-세 로컬 도구 중 하나를 선택하면 앱이 제공 스킬 여섯 개를 모두 준비한다. 어느 도구도 발견하지 못한 경우에도 내장 카드를 선택해 준비 중 안내를 볼 수 있다. 선택과 설치가 끝난 다음 실행부터는 앱이 빈 목록 또는 기존 목록을 먼저 연다.
+Installing·Skills·SkillError는 설정 화면 하단의 상태다. 선택한 에이전트와 두 목록은 유지된다. 완료 후 ‘프로젝트 보기’를 누르면 목록을 열며, 다음 시작에는 준비 상태를 확인해 목록으로 진입한다.
 
 ### 화면 확인 링크
 
@@ -44,7 +45,7 @@ Projects(Create) --> (validate_name) : 이름 입력 후 만들기
 Projects(Create) --> Projects : 취소
 ```
 
-빈 이름이면 같은 양식에 머문다. 정상 생성 시 새 대화를 열고, 기존 프로젝트를 선택하면 해당 프로젝트의 대화와 문서 트리를 연다.
+빈 이름이면 같은 양식에 머문다. 생성 시 설정한 루트에 임의 UUID 폴더를 등록하고 입력한 표시 이름으로 새 대화를 연다. 목록에서, 기존 프로젝트를 선택하면 해당 프로젝트의 대화와 문서 트리를 연다.
 
 ### 화면 확인 링크
 

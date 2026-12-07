@@ -9,6 +9,52 @@ const emptyExample = "주말 독서 기록";
 const mapExample = "동네 산책 지도";
 const agent = query.get("agent") || "Codex";
 const docTitle = query.get("doc") || "서비스 설계";
+const defaultRoot = "~/Documents/Vibe/Projects";
+const rootKey = "vibe.prototype.projectRoot";
+const recordPrefix = "vibe.prototype.project.";
+// Some embedded previews give local files an opaque origin.
+function openPreviewStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+const storage = openPreviewStorage();
+const temporaryValues = new Map();
+function readValue(key) {
+  return temporaryValues.get(key) ?? storage?.getItem(key);
+}
+function writeValue(key, value) {
+  try {
+    if (storage) {
+      storage.setItem(key, value);
+      temporaryValues.delete(key);
+      return;
+    }
+  } catch {
+    // A read-only or full store can still supply existing projects.
+  }
+  temporaryValues.set(key, value);
+}
+const rootFolder = () => readValue(rootKey) || query.get("root") || defaultRoot;
+function savedProjects() {
+  const records = [];
+  const keys = new Set([...Object.keys(storage || {}), ...temporaryValues.keys()]);
+  for (const key of keys) {
+    if (!key.startsWith(recordPrefix)) continue;
+    try {
+      const record = JSON.parse(readValue(key));
+      if (record && typeof record.name === "string" && typeof record.id === "string" &&
+          key === recordPrefix + record.id && record.params && typeof record.params === "object") {
+        records.push(record);
+      }
+    } catch {
+      // Skip this unreadable entry while keeping the other saved projects visible.
+    }
+  }
+  return records;
+}
 const defaults = {
   setup: "choose",
   projects: "list",
@@ -25,7 +71,9 @@ const escapeText = (value) =>
   );
 function url(target, scene, options = {}) {
   const switchedProject =
-    options.project && (options.project !== project || options.fresh === "yes");
+    options.project && (options.projectId
+      ? options.projectId !== query.get("projectId")
+      : options.project !== project || options.fresh === "yes");
   const params = switchedProject
     ? new URLSearchParams({ agent })
     : new URLSearchParams(query);
@@ -41,6 +89,7 @@ function url(target, scene, options = {}) {
       (target === "projects" && scene === "stale"))
   )
     params.set("build", "stale");
+  if (page === "setup" && target === "projects") params.set("root", rootFolder());
   const search = params.toString();
   return (
     target + ".html" + (search ? "?" + search : "") + (scene ? "#" + scene : "")
@@ -84,117 +133,79 @@ const note = (title, body, actions = "") =>
   '</p><div class="row">' +
   actions +
   "</div></div>";
+function rootSetting() {
+  return '<form class="card stack" id="root-setting"><label class="field">프로젝트 저장 폴더<input name="root" list="root-choices" required value="' +
+    safe(rootFolder()) +
+    '"></label><datalist id="root-choices"><option value="~/Documents/Vibe/Projects"><option value="~/Developer/Vibe/Projects"></datalist><small>목록에서 선택하거나 원하는 폴더 경로를 입력하세요. 새 프로젝트부터 적용됩니다.</small><div class="row"><button>저장</button><span role="status"></span></div></form>';
+}
+const skillKey = (name) => "vibe.prototype.skills." + name;
+const lastSkillAgent = "vibe.prototype.lastSkillAgent";
 function setup(state) {
   const noAgent =
     state === "none" ||
     (state === "builtin" && query.get("available") === "no");
   let body = "";
-  if (["choose", "none", "unavailable", "all"].includes(state)) {
-    const rows = ["Claude", "Codex", "Gemini"]
-      .map((name, i) => {
-        const installed =
-          !noAgent &&
-          (state === "all" || state === "unavailable" || i < 2) &&
-          (state !== "unavailable" || i === 2);
-        const status = installed
-          ? "연결 가능 · 로그인은 첫 요청에서 확인"
-          : state === "unavailable"
-            ? i === 0
-              ? "인증 필요 · 제공자에서 로그인하세요"
-              : i === 1
-                ? "현재 버전과 호환되지 않음"
-                : "미설치"
-            : "이 컴퓨터에서 찾지 못함";
-        const action = installed
-          ? link(
-              "선택",
-              page,
-              "installing",
-              { agent: name, available: null },
-              "button primary",
-            )
-          : "<button disabled>" +
-            (state === "unavailable" && i < 2 ? "연결 필요" : "미설치") +
-            "</button>";
-        return (
-          '<div class="item"><div class="row"><span class="disk ' +
-          ["tan", "", "blue"][i] +
-          '">' +
-          name[0] +
-          "</span><div><b>" +
-          name +
-          "</b><small>" +
-          status +
-          "</small></div></div>" +
-          action +
-          "</div>"
-        );
-      })
-      .join("");
-    body =
-      (noAgent
-        ? note(
-            "설치된 에이전트를 찾지 못했어요",
-            "로컬 에이전트를 설치한 뒤 다시 확인할 수 있어요.",
-            button("다시 확인", "choose"),
-          )
-        : "") +
-      '<div class="list">' +
-      rows +
-      '<div class="item"><div><b>내장 에이전트</b><small>준비 중</small></div>' +
-      link("선택", page, "builtin", { available: noAgent ? "no" : "yes" }) +
-      "</div></div>";
-  } else if (state === "builtin") {
+  if (state !== "builtin") {
+    const selected = query.get("agent") || (["skills", "installing", "skill-error"].includes(state)
+      ? agent : readValue(lastSkillAgent));
+    const installed = [];
+    const missing = [];
+    for (const name of ["Claude", "Codex", "Gemini", "내장 에이전트"]) {
+      const present = !noAgent && name !== "내장 에이전트" &&
+        (name !== "Gemini" || state === "all" || state === "unavailable");
+      let status = present ? "연결 가능 · 로그인은 첫 요청에서 확인" : "미설치";
+      let enabled = present;
+      if (name === "내장 에이전트") status = "준비 중";
+      if (state === "unavailable" && ["Claude", "Codex"].includes(name)) {
+        enabled = false;
+        status = name === "Claude" ? "인증 필요 · 제공자에서 로그인하세요" : "현재 버전과 호환되지 않음";
+      }
+      const row = '<label class="item"><span><b>' + name + '</b><small>' +
+        status + '</small></span><input type="radio" name="agent" value="' +
+        name + '"' + (enabled ? " required" : " disabled") +
+        (enabled && selected === name ? " checked" : "") + '></label>';
+      (present ? installed : missing).push(row);
+    }
+    const group = (title, rows, empty) =>
+      '<section class="agent-group"><h2>' + title + '</h2>' +
+      (rows.length ? '<div class="list">' + rows.join("") + '</div>' : empty) +
+      '</section>';
+    body = '<form id="agent-choice" class="stack">' +
+      group("설치된 에이전트", installed, note("설치된 에이전트를 찾지 못했어요",
+        "로컬 에이전트를 설치한 뒤 다시 확인할 수 있어요.", button("다시 확인", "choose"))) +
+      group("설치되지 않은 에이전트", missing, "") +
+      '<div class="notice row spread" id="skill-panel"><span role="status">스킬이 설치되지 않았습니다.</span>' +
+      '<button class="primary" disabled>스킬 설치</button></div></form>';
+  } else {
     body = note(
       "내장 에이전트는 준비 중이에요",
       "현재 버전에서는 이 컴퓨터에 설치된 Claude, Codex, Gemini로 프로젝트를 진행할 수 있어요.",
       button("선택으로 돌아가기", noAgent ? "none" : "choose"),
     );
-  } else if (state === "installing") {
-    body = note(
-      "워크플로우 스킬을 설치하고 있어요",
-      "선택한 에이전트에서 사용할 제공 스킬 6개를 확인하고 있어요.",
-    );
-    setTimeout(() => {
-      if (branch() === "installing") location.replace(url(page, "skills"));
-    }, 1100);
-  } else if (state === "skill-error") {
-    body = note(
-      "일부 스킬 설치를 마치지 못했어요",
-      "스킬 저장 위치에 쓸 수 있는지 확인한 뒤 다시 시도해 주세요.",
-      button("설치 다시 시도", "installing", true) +
-        button("다른 에이전트 선택", "choose"),
-    );
-  } else {
-    body = note(
-      "워크플로우 스킬 설치를 마쳤어요",
-      agent +
-        "에서 시작과 프로젝트, 대화와 다음 행동, 요구사항 정리, 설계 문서, 개발과 빌드·실행, 개발 도구 설치까지 스킬 6개를 사용할 수 있어요.",
-      link("프로젝트 보기", "projects", "empty", {}, "button primary"),
-    );
   }
   return (
     bar("시작 설정") +
-    '<main class="place"><div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p><small>첫 실행 때 Vibe의 스킬 6개를 이 컴퓨터에 자동 설치하고, 선택한 에이전트에서 읽을 수 있는지 확인해요.</small></div><div class="scene">' +
+    '<main class="place"><div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p><small>선택한 에이전트에서 사용할 Vibe 스킬 6개를 설치할 수 있어요.</small></div><div class="scene">' +
+    rootSetting() +
     body +
     "</div></main>"
   );
 }
-function projectRow(name, status, canRun, reason) {
-  const openEmptyExample = name === emptyExample && name !== project;
-  const rowOptions = openEmptyExample
+function projectRow(name, status, canRun, reason, record) {
+  const openEmptyExample = !record && name === emptyExample && name !== project;
+  const rowOptions = record ? { project: name, ...record.params, projectId: record.id, input: null } : openEmptyExample
     ? { project: name, fresh: "yes", fixture: "examples", build: "none" }
     : { project: name, input: null };
   const run = canRun
-    ? link("▷ 실행", page, "running", { project: name }, "button")
+    ? link("▷ 실행", page, "running", rowOptions, "button")
     : '<button disabled aria-label="' + safe(reason) + '">▷ 실행</button>';
   return (
     '<div class="item"><div class="row"><span class="disk">▤</span><div>' +
     link(
       name,
       "chat",
-      openEmptyExample ||
-        (name === project && isFreshProject && !hasRequirements)
+      (record ? !record.params.requirement : openEmptyExample ||
+        (name === project && isFreshProject && !hasRequirements))
         ? "new"
         : "history",
       rowOptions,
@@ -208,6 +219,13 @@ function projectRow(name, status, canRun, reason) {
   );
 }
 function projects(state) {
+  const records = savedProjects();
+  const current = records.find((item) => item.id === query.get("projectId"));
+  if (current) {
+    current.params = Object.fromEntries(query);
+    writeValue(recordPrefix + current.id, JSON.stringify(current));
+  }
+  if (state === "empty" && records.length) state = "list";
   let body;
   const create = button("새 프로젝트 만들기", "create", true);
   const connect = button("기존 폴더 연결", "connect");
@@ -232,7 +250,7 @@ function projects(state) {
       "</div></div>";
   } else if (state === "create") {
     body =
-      '<form id="create-project" class="card stack"><h2>새 프로젝트 만들기</h2><label class="field">프로젝트 이름<input name="name" maxlength="64" required placeholder="예: 동네 산책 지도"></label><div class="row"><button class="primary">만들고 대화 시작</button>' +
+      '<form id="create-project" class="card stack"><h2>새 프로젝트 만들기</h2><label class="field">프로젝트 이름<input name="name" maxlength="64" required placeholder="예: 동네 산책 지도"></label><small>저장 위치 · ' + safe(rootFolder()) + '</small><div class="row"><button class="primary">만들고 대화 시작</button>' +
       button("취소", query.get("from") === "list" ? "list" : "empty") +
       "</div></form>";
   } else {
@@ -273,17 +291,24 @@ function projects(state) {
     body =
       feedback +
       '<div class="list">' +
-      projectRow(
+      (current || (!records.length || query.has("project")) ? projectRow(
         project,
         status,
         ready && !stale && state !== "running",
         "현재 실행할 수 없음",
-      ) +
-      another +
+        current,
+      ) : "") +
+      (records.length ? "" : another) +
+      records.filter((item) => item !== current).map((item) => {
+        const built = item.params.build === "ready";
+        return projectRow(item.name, built ? "빌드 완료" : "빌드 전 · 대화에서 빌드하세요",
+          built, "먼저 빌드해 주세요", item);
+      }).join("") +
       "</div>";
   }
   return (
-    bar(agent + " 연결됨") +
+    '<header class="bar">' + brand + '<div class="row"><span class="mute">' +
+    safe(agent) + ' 연결됨</span>' + link("설정", "setup", "choose") + "</div></header>" +
     '<main class="place"><div class="intro row spread"><div><h1>내 프로젝트</h1><p class="mute">이어서 만들 프로젝트를 선택하세요.</p></div>' +
     (!["create", "empty", "connect"].includes(state)
       ? '<div class="row">' +
@@ -381,7 +406,9 @@ function recs(labels) {
 }
 function composer(label, placeholder) {
   return (
-    '<form class="composer" id="message"><textarea required rows="2" maxlength="3000" name="input" aria-label="' +
+    '<form class="composer" id="message"><textarea required rows="' +
+    (page === "chat" ? 1 : 2) +
+    '" maxlength="3000" name="input" aria-label="' +
     safe(label) +
     '" placeholder="' +
     safe(placeholder) +
@@ -459,12 +486,13 @@ function chat(state) {
     ];
   }
   return shell(
-    "<header><h1>" +
+    '<div class="chat-history"><header><h1>' +
       (state === "new" ? "새 채팅" : "산책 장소 목록 만들기") +
       '</h1></header><section class="dialogue">' +
       response +
       "</section>" +
       (labels.length ? recs(labels) : "") +
+      "</div>" +
       composer(
         "프로젝트에 보낼 메시지",
         "만들거나 수정하고 싶은 내용을 적으세요.",
@@ -570,11 +598,84 @@ function documentScreen(state) {
     "설계 문서",
   );
 }
+function bindSkillPanel(form, state) {
+  const panel = form.querySelector("#skill-panel");
+  const message = panel.querySelector('[role="status"]');
+  const install = panel.querySelector("button");
+  const radios = [...form.querySelectorAll("input:enabled")];
+  const selected = () => form.elements.agent.value;
+  let installing = false;
+
+  function update(failed = false) {
+    const name = selected();
+    const ready = name && readValue(skillKey(name)) === "installed";
+    panel.querySelector("a")?.remove();
+    install.hidden = !failed && Boolean(ready);
+    install.disabled = !name || installing;
+    install.textContent = failed ? "설치 다시 시도" : "스킬 설치";
+    if (installing) message.textContent = name + "에서 사용할 스킬을 설치하고 있습니다…";
+    else if (failed) message.textContent = "스킬 설치를 마치지 못했습니다. 저장 위치의 쓰기 권한을 확인해 주세요.";
+    else if (ready) {
+      message.textContent = name + "에 스킬 6개가 설치되었습니다.";
+      panel.insertAdjacentHTML("beforeend", link("프로젝트 보기", "projects", "empty", { agent: name }, "button primary"));
+    } else message.textContent = "스킬이 설치되지 않았습니다.";
+  }
+
+  function start() {
+    const name = selected();
+    if (!name || installing) return;
+    installing = true;
+    update();
+    radios.forEach((radio) => { radio.disabled = true; });
+    setTimeout(() => {
+      if (!form.isConnected) return;
+      writeValue(skillKey(name), "installed");
+      writeValue(lastSkillAgent, name);
+      radios.forEach((radio) => { radio.disabled = false; });
+      installing = false;
+      update();
+    }, 1100);
+  }
+
+  form.addEventListener("change", () => update());
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!install.hidden) start();
+  });
+  if (state === "skills" && selected()) {
+    writeValue(skillKey(selected()), "installed");
+    writeValue(lastSkillAgent, selected());
+  }
+  if (state === "installing") start();
+  else update(state === "skill-error");
+}
 function draw() {
   const state = branch();
   app.innerHTML = { setup, projects, chat, document: documentScreen }[page](
     state,
   );
+  const choice = document.querySelector("#agent-choice");
+  if (choice) bindSkillPanel(choice, state);
+  document.querySelector("#root-setting")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const field = event.currentTarget.elements.root;
+    const path = field.value.trim().replace(/\/+$/, "") || (field.value.trim() === "/" ? "/" : "");
+    if (!path.startsWith("/") && !path.startsWith("~/") && path !== "~") {
+      field.setCustomValidity("/ 또는 ~/로 시작하는 폴더 경로를 입력하세요.");
+      field.reportValidity();
+      field.oninput = () => field.setCustomValidity("");
+      return;
+    }
+    writeValue(rootKey, path);
+    field.value = path;
+    event.currentTarget.querySelector('[role="status"]').textContent = "저장했어요.";
+    // Refresh navigation links with the selected root for standalone file previews.
+    document.querySelectorAll('a[href*="projects.html"]').forEach((link) => {
+      const target = new URL(link.href);
+      target.searchParams.set("root", path);
+      link.href = target.href;
+    });
+  });
   document.querySelector("#menu")?.addEventListener("click", (event) => {
     const open = document.querySelector(".shell").classList.toggle("open");
     event.currentTarget.setAttribute("aria-expanded", String(open));
@@ -593,12 +694,17 @@ function draw() {
       const name = event.target.elements.name.value.trim();
       if (name) {
         const target = new URL("chat.html", location.href);
-        target.search = new URLSearchParams({
+        const id = crypto.randomUUID();
+        const params = {
           project: name,
           agent,
           fresh: "yes",
           build: "none",
-        }).toString();
+          projectId: id,
+        };
+        const folder = rootFolder().replace(/\/$/, "") + "/" + id;
+        writeValue(recordPrefix + id, JSON.stringify({ id, name, folder, params }));
+        target.search = new URLSearchParams(params).toString();
         target.hash = "new";
         location.href = target.href;
       }
