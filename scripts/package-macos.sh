@@ -21,21 +21,20 @@ arch=$(uname -m)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Vibe.app"
-mkdir -p "$stage/src" "$app/Contents/MacOS"
-# Package from an isolated working copy so parallel builds cannot rewrite a developer's skill snapshot.
-cp -R "$repo/internal" "$repo/web" "$repo/scripts" "$repo/go.mod" "$stage/src/"
-cp "$repo"/*.go "$stage/src/"
-if [[ -f "$repo/go.sum" ]]; then cp "$repo/go.sum" "$stage/src/"; fi
+mkdir -p "$stage/src/internal/agent" "$app/Contents/MacOS"
+# Build against a fresh guide snapshot without rewriting the development checkout.
+cp -R "$repo/src" "$repo/web" "$repo/scripts" "$repo/packaging" "$stage/src/"
+cp -R "$repo/internal/agent/skills" "$stage/src/internal/agent/"
+cp "$repo/Cargo.toml" "$repo/Cargo.lock" "$repo/build.rs" "$stage/src/"
 (
   cd "$stage/src"
   VIBE_PROJECT_GUIDES="$guides" python3 scripts/sync-skills.py
-  go build -trimpath -o "$app/Contents/MacOS/vibe-server" .
+  MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked --target-dir "$repo/target/package"
 )
+cp "$repo/target/package/release/vibe" "$app/Contents/MacOS/Vibe"
 cp "$repo/packaging/macos/Info.plist" "$app/Contents/Info.plist"
-clang -fobjc-arc -mmacosx-version-min=12.0 -framework Cocoa "$repo/packaging/macos/Launcher.m" -o "$app/Contents/MacOS/Vibe"
-codesign --force --sign - "$app/Contents/MacOS/vibe-server"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
-pkgbuild --component "$app" --identifier dev.vibe.local --version 0.1.0 --install-location /Applications "$stage/Vibe.pkg"
+pkgbuild --component "$app" --identifier dev.vibe.local --version 0.2.0 --install-location /Applications "$stage/Vibe.pkg"
 mv "$stage/Vibe.pkg" "$out/Vibe-macOS-$arch.pkg"
 printf '%s\n' "$out/Vibe-macOS-$arch.pkg"

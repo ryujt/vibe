@@ -1,10 +1,10 @@
 # Vibe
 
-Vibe는 설치된 Claude Code, Codex CLI 또는 Gemini CLI를 사용해 대화로 정적 웹 앱을 만들고 실행하는 로컬 Go 앱입니다. 브라우저에서 프로젝트를 만들고, 요구사항과 설계 문서를 고치고, 생성한 웹 앱을 별도 창으로 열 수 있습니다.
+Vibe는 설치된 Claude Code, Codex CLI 또는 Gemini CLI를 사용해 대화로 정적 웹 앱을 만들고 실행하는 Rust 기반 macOS 메뉴 막대 앱입니다. 상단의 Vibe 아이콘을 클릭해 **작업 공간 열기**, **프로젝트 목록**, **설정…**, **Vibe 종료**를 선택할 수 있습니다. 대화와 문서 편집은 앱 전용 창에서 진행하고, 생성한 웹 앱의 미리보기는 기본 브라우저에서 엽니다.
 
 ## macOS 설치본 만들기
 
-Go 1.25.4 이상, Python 3, Xcode Command Line Tools와 `project-guides` 작업 폴더가 필요합니다.
+Rust 1.90 이상과 Cargo, Python 3, Xcode Command Line Tools와 `project-guides` 작업 폴더가 필요합니다.
 
 ```sh
 ./scripts/package-macos.sh
@@ -12,7 +12,7 @@ Go 1.25.4 이상, Python 3, Xcode Command Line Tools와 `project-guides` 작업 
 
 패키징 스크립트는 상위 디렉터리에서 `project-guides`를 찾습니다. 다른 위치에 있으면 `VIBE_PROJECT_GUIDES=/path/to/project-guides ./scripts/package-macos.sh`로 지정하세요. **빌드할 때마다 원본 작업 폴더의 설치기로 스킬을 새로 추출**합니다. 커밋하기 전의 가이드 수정도 반영되며, 원본을 찾지 못하면 빌드를 중단합니다.
 
-현재 Mac의 아키텍처에 맞는 `dist/Vibe-macOS-arm64.pkg` 또는 `dist/Vibe-macOS-x86_64.pkg`가 생성됩니다. 패키지를 열어 설치한 뒤 응용 프로그램의 **Vibe**를 실행하세요. Dock에서 다시 누르면 브라우저가 열리고 Vibe 메뉴에서 앱을 종료할 수 있습니다. 로컬 빌드는 앱에 ad-hoc 서명을 적용합니다. 외부 배포용 Developer ID 서명과 Apple 공증은 별도입니다.
+현재 Mac의 아키텍처에 맞는 `dist/Vibe-macOS-arm64.pkg` 또는 `dist/Vibe-macOS-x86_64.pkg`가 생성됩니다. 패키지를 열어 설치한 뒤 응용 프로그램의 **Vibe**를 실행하세요. 실행 직후에는 메뉴 막대에 Vibe 아이콘이 나타납니다. 창을 닫아도 앱은 계속 실행되며, 아이콘을 눌러 작업을 이어갈 수 있습니다. 로컬 빌드는 앱에 ad-hoc 서명을 적용합니다. 외부 배포용 Developer ID 서명과 Apple 공증은 별도입니다.
 
 ## 처음 사용하기
 
@@ -25,11 +25,11 @@ Go 1.25.4 이상, Python 3, Xcode Command Line Tools와 `project-guides` 작업 
 ## 소스에서 실행하고 검증하기
 
 ```sh
-go run .
-go test -race ./...
-go vet ./...
+./scripts/run.sh
+cargo test --locked
+cargo clippy --locked --all-targets
 ```
 
-`go run . -no-open -data /path/to/data`로 자동 브라우저 실행을 끄고 저장 위치를 지정할 수 있습니다. 명령줄에 표시되는 일회용 주소로 접속하세요. 개발 실행에는 저장소에 포함된 스킬 스냅샷을 사용합니다. 개발용 스냅샷도 갱신하려면 `python3 scripts/sync-skills.py /path/to/project-guides`를 실행하세요.
+`scripts/run.sh`는 Rust 바이너리를 빌드한 뒤 실행합니다. UI 없이 검증할 때는 `./scripts/run.sh --headless --data /path/to/data`를 실행하고 출력된 일회용 주소로 접속하세요. 기본 데이터 위치는 `~/Library/Application Support/Vibe`이며 이전 버전의 프로젝트 목록, 대화, 문서와 스킬 설치 기록을 이어서 사용합니다. 개발 실행에는 저장소에 포함된 스킬 스냅샷을 사용합니다. 개발용 스냅샷도 갱신하려면 `python3 scripts/sync-skills.py /path/to/project-guides`를 실행하세요.
 
 [설계 본문](docs/design/20261207-145807/to-be/system-design-to-be.md) · [상태별 인수 기준](docs/design/20261207-145807/to-be/scenario-state-analysis.md) · [검증 이력](tests/test-history/)

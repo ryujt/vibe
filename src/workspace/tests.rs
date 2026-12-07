@@ -1,0 +1,116 @@
+use super::*;
+use tempfile::tempdir;
+
+#[test]
+fn registration_turns_and_moved_directory() {
+    let t = tempdir().unwrap();
+    let data = t.path().join("data");
+    let original = t.path().join("프로젝트");
+    fs::create_dir(&original).unwrap();
+    let p = registration(&data, "지도", original.to_str().unwrap(), None).unwrap();
+    let id = p["id"].as_str().unwrap();
+    let chatlist = chats(&data, id).unwrap();
+    let chat = chatlist[0]["id"].as_str().unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| add_turn(&data, id, chat, "request", "만들기", "결과").unwrap());
+        }
+    });
+    assert_eq!(
+        messages(&data, id, chat).unwrap().as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        turn_result(&data, id, chat, "request").unwrap(),
+        Some(("만들기".into(), "결과".into()))
+    );
+    assert!(add_turn(&data, id, chat, "request", "변경", "결과").is_err());
+    let renamed = t.path().join("이동");
+    fs::rename(&original, &renamed).unwrap();
+    fs::create_dir(&original).unwrap();
+    assert!(project_path(&data, id).is_err());
+    assert!(registration(&data, "", original.to_str().unwrap(), Some(id)).is_err());
+    let same = registration(&data, "", renamed.to_str().unwrap(), Some(id)).unwrap();
+    assert_eq!(same["id"], id);
+    assert_eq!(
+        registration(&data, "새 이름", renamed.to_str().unwrap(), None).unwrap(),
+        same
+    );
+    assert_eq!(messages(&data, id, chat).unwrap()[1]["content"], "결과");
+}
+#[test]
+fn disk_document_conflict_and_recovery() {
+    let t = tempdir().unwrap();
+    let dir = t.path().join("src");
+    fs::create_dir(&dir).unwrap();
+    let data = t.path().join("state");
+    let p = registration(&data, "docs", dir.to_str().unwrap(), None).unwrap();
+    let id = p["id"].as_str().unwrap();
+    assert_eq!(
+        read_document(&data, id, "flow").unwrap()["revision"],
+        "missing"
+    );
+    assert!(!dir.join("docs").exists());
+    let doc = save_document_edit(&data, id, "flow", "초안", "missing", "작성").unwrap();
+    fs::write(dir.join("docs/flow.md"), "외부 교정").unwrap();
+    assert!(save_document_edit(
+        &data,
+        id,
+        "flow",
+        "수정",
+        doc["revision"].as_str().unwrap(),
+        "수정 요청"
+    )
+    .is_err());
+    let current = read_document(&data, id, "flow").unwrap();
+    assert_eq!(current["content"], "외부 교정");
+    assert_eq!(current["draft"], "수정");
+    assert_eq!(current["history"][0]["status"], "conflict");
+    let mut catalog: Value =
+        serde_json::from_slice(&fs::read(data.join("workspace.json")).unwrap()).unwrap();
+    let e = &mut catalog["projects"][0]["revisions"][1];
+    e["after"] = current["revision"].clone();
+    e["status"] = json!("pending");
+    save_json(&data.join("workspace.json"), &catalog).unwrap();
+    let current = read_document(&data, id, "flow").unwrap();
+    assert!(current["draft"].is_null());
+    assert_eq!(current["history"][0]["status"], "saved");
+    #[cfg(unix)]
+    {
+        let external = t.path().join("external");
+        fs::create_dir(&external).unwrap();
+        fs::remove_dir_all(dir.join("docs")).unwrap();
+        std::os::unix::fs::symlink(&external, dir.join("docs")).unwrap();
+        assert!(read_document(&data, id, "flow").is_err());
+        assert!(save_document_edit(&data, id, "flow", "변경", "missing", "test").is_err());
+        assert!(!external.join("flow.md").exists());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn private_creation_and_internal_document_alias() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let t = tempdir().unwrap();
+    let data = t.path().join("data");
+    handle(
+        &data,
+        "PUT",
+        &["settings"],
+        &json!({"root":t.path().join("root")}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let p = registration(&data, "개인 프로젝트", "", None).unwrap();
+    let id = p["id"].as_str().unwrap();
+    let root = project_path(&data, id).unwrap();
+    assert_eq!(root.metadata().unwrap().permissions().mode() & 0o077, 0);
+    fs::create_dir(root.join("design")).unwrap();
+    symlink("design", root.join("docs")).unwrap();
+    save_document_edit(&data, id, "system", "기존 연결 보존", "missing", "").unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("design/system.md")).unwrap(),
+        "기존 연결 보존"
+    );
+}

@@ -1,0 +1,209 @@
+use super::*;
+use cap_std::fs::{FileType, OpenOptions};
+use sha2::{Digest, Sha256};
+use std::io::Read;
+const LIMIT: usize = 8 << 20;
+const CONFLICT: &str = "문서가 변경되었습니다. 최신 내용을 다시 확인해 주세요";
+#[derive(Serialize, Deserialize)]
+pub(super) struct Edit {
+    #[serde(default)]
+    input: String,
+    document: String,
+    before: String,
+    after: String,
+    status: String,
+    #[serde(default)]
+    draft: String,
+}
+fn hash(content: &[u8]) -> String {
+    hex::encode(Sha256::digest(content))
+}
+fn name(id: &str) -> R<&str> {
+    match id {
+        "requirements" => Ok("요구사항"),
+        "flow" => Ok("사용자 흐름"),
+        "system" => Ok("시스템 설계"),
+        _ => Err(MISSING.into()),
+    }
+}
+fn kind(dir: &Dir, file: &str) -> R<Option<FileType>> {
+    match dir.symlink_metadata(file) {
+        Ok(info) => Ok(Some(info.file_type())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(err(e)),
+    }
+}
+fn folder(dir: &Dir, create: bool) -> R<Option<Dir>> {
+    match kind(dir, "docs")? {
+        None if !create => return Ok(None),
+        None => dir.create_dir("docs").map_err(err)?,
+        Some(t) if !t.is_dir() && !t.is_symlink() => {
+            return Err("문서 위치에 실제 디렉터리가 필요합니다".into())
+        }
+        _ => {}
+    }
+    dir.open_dir("docs").map(Some).map_err(err)
+}
+fn contents(dir: Option<&Dir>, id: &str) -> R<Value> {
+    let mut doc = json!({"id":id,"name":name(id)?,"content":"","revision":"missing"});
+    let Some(dir) = dir else { return Ok(doc) };
+    let file = format!("{id}.md");
+    let Some(kind) = kind(dir, &file)? else {
+        return Ok(doc);
+    };
+    if !kind.is_file() {
+        return Err("문서 위치에 일반 파일이 필요합니다".into());
+    }
+    let mut b = Vec::new();
+    dir.open(&file)
+        .map_err(err)?
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut b)
+        .map_err(err)?;
+    if b.len() > LIMIT {
+        return Err("문서 크기 제한을 초과했습니다".into());
+    }
+    doc["revision"] = json!(hash(&b));
+    doc["content"] = json!(String::from_utf8(b).map_err(err)?);
+    Ok(doc)
+}
+fn reconcile(c: &mut Catalog, i: usize, doc: &mut Value) -> bool {
+    let mut changed = false;
+    if let Some(e) = c.projects[i]
+        .revisions
+        .iter_mut()
+        .rev()
+        .find(|e| e.document == doc["id"])
+    {
+        if e.status == "pending" {
+            if doc["revision"] == e.after {
+                e.status = "saved".into();
+                e.draft.clear()
+            } else {
+                e.status = "conflict".into()
+            }
+            changed = true;
+        }
+        if e.status == "conflict" {
+            doc["draft"] = json!(e.draft);
+            doc["draftRevision"] = json!(e.before);
+        }
+    }
+    let history: Vec<_> = c.projects[i]
+        .revisions
+        .iter()
+        .rev()
+        .filter(|e| e.document == doc["id"] && !e.input.is_empty())
+        .map(|e| json!({"input":e.input,"status":e.status,"revision":e.after}))
+        .collect();
+    if !history.is_empty() {
+        doc["history"] = json!(history)
+    }
+    changed
+}
+pub fn read_document(data: &Path, id: &str, doc_id: &str) -> R<Value> {
+    let _g = LOCK.lock().map_err(err)?;
+    let mut c = load(data)?;
+    let i = index(&c, id)?;
+    let root = bound(&c.projects[i])?;
+    let dir = folder(&root, false)?;
+    let mut doc = contents(dir.as_ref(), doc_id)?;
+    if reconcile(&mut c, i, &mut doc) {
+        save_json(&data.join("workspace.json"), &c)?
+    }
+    Ok(doc)
+}
+pub fn save_document_edit(
+    data: &Path,
+    id: &str,
+    doc_id: &str,
+    content: &str,
+    revision: &str,
+    input: &str,
+) -> R<Value> {
+    name(doc_id)?;
+    if content.trim().is_empty() || content.len() > LIMIT || revision.is_empty() {
+        return Err(INVALID.into());
+    }
+    let path = data.join("workspace.json");
+    let _g = LOCK.lock().map_err(err)?;
+    let mut c = load(data)?;
+    let i = index(&c, id)?;
+    let root = bound(&c.projects[i])?;
+    let dir = folder(&root, false)?;
+    let mut doc = contents(dir.as_ref(), doc_id)?;
+    if reconcile(&mut c, i, &mut doc) {
+        save_json(&path, &c)?
+    }
+    let status = if doc["revision"] != revision {
+        "conflict"
+    } else if doc["content"] == content {
+        "unchanged"
+    } else {
+        "pending"
+    };
+    if status == "unchanged" && input.is_empty() {
+        return Ok(doc);
+    }
+    let after = hash(content.as_bytes());
+    let e = Edit {
+        input: input.into(),
+        document: doc_id.into(),
+        before: revision.into(),
+        after: after.clone(),
+        status: status.into(),
+        draft: if status == "unchanged" {
+            String::new()
+        } else {
+            content.into()
+        },
+    };
+    c.projects[i].revisions.push(e);
+    save_json(&path, &c)?;
+    match status {
+        "conflict" => return Err(CONFLICT.into()),
+        "unchanged" => {
+            reconcile(&mut c, i, &mut doc);
+            return Ok(doc);
+        }
+        _ => {}
+    }
+    let dir = match dir {
+        Some(d) => d,
+        None => folder(&root, true)?.ok_or(LOCATION)?,
+    };
+    let temp = format!(".vibe-{}.tmp", uuid());
+    let name = format!("{doc_id}.md");
+    let mut opts = OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = dir.open_with(&temp, &opts).map_err(err)?;
+    let result = (|| {
+        if let Ok(meta) = dir.metadata(&name) {
+            f.set_permissions(meta.permissions()).map_err(err)?;
+        }
+        f.write_all(content.as_bytes())
+            .and_then(|_| f.sync_all())
+            .map_err(err)?;
+        if contents(Some(&dir), doc_id)?["revision"] != revision {
+            return Err(CONFLICT.to_owned());
+        }
+        if revision == "missing" {
+            dir.hard_link(&temp, &dir, &name).map_err(err)?
+        } else {
+            dir.rename(&temp, &dir, &name).map_err(err)?
+        }
+        Ok(())
+    })();
+    drop(f);
+    let _ = dir.remove_file(&temp);
+    result?;
+    doc = json!({"id":doc_id,"name":self::name(doc_id)?,"content":content,"revision":after});
+    reconcile(&mut c, i, &mut doc);
+    save_json(&path, &c)?;
+    Ok(doc)
+}

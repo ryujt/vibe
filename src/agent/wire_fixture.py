@@ -1,0 +1,119 @@
+"""Transport fixture used by the Rust installed_cli_wire test. All endpoints are local."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import contextlib
+import json
+import os
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+
+
+def stream(provider, reply):
+    if provider == "claude":
+        events = [
+            ("message_start", {"message": {"id":"msg_local","type":"message","role":"assistant","model":"test","content":[],"stop_reason":None,"usage":{"input_tokens":1,"output_tokens":0}}}),
+            ("content_block_start", {"index":0,"content_block":{"type":"text","text":""}}),
+            ("content_block_delta", {"index":0,"delta":{"type":"text_delta","text":reply}}),
+            ("content_block_stop", {"index":0}),
+            ("message_delta", {"delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}),
+            ("message_stop", {}),
+        ]
+    elif provider == "codex":
+        message = {"type":"message","id":"msg_local","role":"assistant","content":[]}
+        events = [
+            ("response.created", {"response":{"id":"resp_local"}}),
+            ("response.output_item.added", {"output_index":0,"item":message}),
+            ("response.output_text.delta", {"item_id":"msg_local","output_index":0,"content_index":0,"delta":reply}),
+            ("response.output_item.done", {"output_index":0,"item":dict(message,content=[{"type":"output_text","text":reply}])}),
+            ("response.completed", {"response":{"id":"resp_local","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}),
+        ]
+    else:
+        chunk = {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":reply}]},"finishReason":"STOP"}]}
+        return ("data: "+json.dumps(chunk)+"\n\n").encode()
+    return "".join(f"event: {typ}\ndata: {json.dumps(dict(data,type=typ))}\n\n" for typ,data in events).encode()
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers["content-length"]))
+        text = data.decode()
+        if "Synthetic local transport marker 7824" not in text:
+            self.send_error(400)
+            return
+        assert "name: project-guides" in text and "name: vibe-workflow" in text
+        for tool in json.loads(text).get("tools", []):
+            permitted = (self.server.provider == "gemini" and tool == {"functionDeclarations": []}) or (
+                self.server.provider == "codex" and tool.get("type") == "function" and tool.get("name") == "request_user_input")
+            assert permitted, f"unexpected tool {tool.get('name')}"
+        got_guide = "[project-guides/guides/prd-writing-guide.md]" in text
+        self.server.observed.append(got_guide)
+        reply = "fixture reply" if got_guide else '{"vibe_read_guides":["guides/prd-writing-guide.md"]}'
+        body=stream(self.server.provider,reply)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length",str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_CONNECT(self):
+        target=self.server.target
+        if self.path!=f"127.0.0.1:{target}":
+            self.send_error(403)
+            return
+        with socket.create_connection(("127.0.0.1",target)) as upstream:
+            self.send_response(200)
+            self.end_headers()
+            while True:
+                ready,_,_=select.select([upstream,self.connection],[],[],15)
+                if not ready: return
+                for src in ready:
+                    buf=src.recv(65536)
+                    if not buf: return
+                    (upstream if src is self.connection else self.connection).sendall(buf)
+
+
+def main():
+    for provider in ("claude","gemini","codex"):
+        real=shutil.which(provider)
+        assert real, f"{provider} is required"
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            home=Path(tmp)
+            server=stack.enter_context(ThreadingHTTPServer(("127.0.0.1",0),Fixture))
+            proxy=stack.enter_context(ThreadingHTTPServer(("127.0.0.1",0),Fixture))
+            server.provider=provider
+            server.observed=[]
+            proxy.target=server.server_port
+            for service in (server,proxy):
+                threading.Thread(target=service.serve_forever,daemon=True).start()
+                stack.callback(service.shutdown)
+            url=f"http://127.0.0.1:{server.server_port}"
+            proxy_url=f"http://127.0.0.1:{proxy.server_port}"
+            env=dict(HOME=tmp, PATH=os.environ["PATH"], GEMINI_CLI_HOME=tmp,CODEX_HOME=str(home/".codex"),
+                     ANTHROPIC_BASE_URL=url,GOOGLE_GEMINI_BASE_URL=url,OPENAI_BASE_URL=url+"/v1",
+                     ANTHROPIC_API_KEY="offline-fixture",GEMINI_API_KEY="offline-fixture",OPENAI_API_KEY="offline-fixture",
+                     HTTP_PROXY=proxy_url, HTTPS_PROXY=proxy_url, ALL_PROXY=proxy_url, NO_PROXY="127.0.0.1,localhost",
+                     DISABLE_TELEMETRY="1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",VIBE_TEST_PROVIDER=provider)
+            if provider=="codex":
+                (home/".codex").mkdir()
+                subprocess.run([real,"login","--with-api-key"],env=env,input=b"offline-fixture",capture_output=True,check=True)
+                env.update(VIBE_REAL_CODEX=real,VIBE_FIXTURE_URL=url+"/v1")
+                shim=home/"codex"
+                shim.write_text("""#!/bin/sh
+exec "$VIBE_REAL_CODEX" -c 'model_provider="fixture"' -c 'model="gpt-5.2"' -c 'model_providers.fixture.name="fixture"' -c "model_providers.fixture.base_url=\\"$VIBE_FIXTURE_URL\\"" -c 'model_providers.fixture.env_key="OPENAI_API_KEY"' -c 'model_providers.fixture.wire_api="responses"' "$@"
+""")
+                shim.chmod(0o700)
+                env["PATH"]=tmp+os.pathsep+env["PATH"]
+            subprocess.run([sys.argv[1],"agent::tests::isolated_cli_client","--exact","--ignored","--nocapture"],env=env,timeout=40,check=True)
+            assert server.observed==[False,True],(provider,server.observed)
+            print(provider,"completed both local model turns",flush=True)
+
+
+main()

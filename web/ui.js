@@ -52,7 +52,8 @@ const previews = new Map();
 export async function runProject(project, feedback) {
   let saved = previews.get(project.id);
   let preview = saved?.window;
-  const fresh = !preview || preview.closed;
+  const nativePreview = window.webkit?.messageHandlers?.vibeOpenPreview;
+  const fresh = !nativePreview && (!preview || preview.closed);
   if (fresh) {
     preview = window.open("about:blank", "_blank");
     if (preview) {
@@ -78,6 +79,10 @@ export async function runProject(project, feedback) {
   launch.textContent = "실행 화면 열기";
   status(feedback, project.name + " 실행 중 ");
   feedback.append(launch);
+  if (nativePreview) {
+    await nativePreview.postMessage(url.href);
+    return;
+  }
   if (preview && !preview.closed) {
     try {
       if (saved.url !== url.href) {

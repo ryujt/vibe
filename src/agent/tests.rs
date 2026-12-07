@@ -1,0 +1,161 @@
+use super::*;
+use serde_json::json;
+
+#[test]
+fn receipt_migration_integrity_and_repair() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    let legacy = base.join("bundle-legacy");
+    fs::create_dir(&legacy).unwrap();
+    fs::write(
+        legacy.join("manifest.json"),
+        r#"[{"id":"develop","version":"1"}]"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("receipt.json"),
+        r#"{"selected":"codex","bundles":{"codex":"bundle-legacy"}}"#,
+    )
+    .unwrap();
+    let mut receipt = Receipt::read(base).unwrap();
+    assert!(receipt.select(base, "codex", false).is_err());
+    receipt.select(base, "codex", true).unwrap();
+    assert!(!legacy.exists());
+    let first = receipt.bundles["codex"].clone();
+    let verified = receipt.load(base, "codex").unwrap();
+    assert!(verified.instructions.contains("name: project-guides"));
+    assert!(verified.instructions.contains("name: vibe-workflow"));
+    assert!(verified
+        .resources
+        .contains_key("guides/prd-writing-guide.md"));
+    assert!(!verified.resources.contains_key("../private"));
+    // Go's manifest uses struct field order. Equivalent JSON must stay valid.
+    let manifest = base.join(&first).join("manifest.json");
+    let value: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(value.as_array().unwrap().len(), 2);
+    fs::write(manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+    let mut receipt = Receipt::read(base).unwrap();
+    receipt.select(base, "codex", true).unwrap();
+    assert_eq!(first, receipt.bundles["codex"]);
+    fs::write(
+        base.join(&first).join("project-guides/guides/method-R.md"),
+        "damaged",
+    )
+    .unwrap();
+    assert!(receipt.load(base, "codex").is_err());
+    receipt.select(base, "codex", true).unwrap();
+    assert_ne!(first, receipt.bundles["codex"]);
+    assert!(!base.join(&first).exists());
+}
+
+#[test]
+fn adapter_failure_and_incomplete_output() {
+    assert!(providers::answer("claude", r#"{"result":"incomplete","is_error":true}"#).is_err());
+    assert!(providers::answer("gemini", r#"{"response":"partial","error":{"code":400}}"#).is_err());
+    assert!(providers::answer(
+        "codex",
+        r#"{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}"#
+    )
+    .is_err());
+    assert_eq!(providers::answer("codex","{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"done\"}}\n{\"type\":\"turn.completed\"}").unwrap(),"done");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn dropping_future_kills_process_group() {
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("survived");
+    let run = process::run(
+        Path::new("/bin/sh"),
+        &[
+            "-c",
+            "(echo started > started; /bin/sleep 0.4; echo survived > survived) & wait",
+        ],
+        tmp.path(),
+        "",
+        None,
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(120), run)
+            .await
+            .is_err()
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(tmp.path().join("started").exists());
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn unknown_routes_and_invalid_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(handle(tmp.path(), "GET", &["other"], &Value::Null)
+        .await
+        .is_none());
+    assert!(handle(
+        tmp.path(),
+        "POST",
+        &["skills"],
+        &json!({"agent":"../claude"})
+    )
+    .await
+    .unwrap()
+    .is_err());
+    assert!(ask(tmp.path(), tmp.path(), "hello").await.is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "invoked as a child of installed_cli_wire with an isolated environment"]
+async fn isolated_cli_client() {
+    let Ok(id) = std::env::var("VIBE_TEST_PROVIDER") else {
+        return;
+    };
+    let data = tempfile::tempdir().unwrap();
+    let body = json!({"agent":id});
+    let configured = handle(data.path(), "POST", &["skills"], &body)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(configured["ready"], true);
+    assert_eq!(configured["selected"], true);
+    let selected = handle(data.path(), "POST", &["agents", "select"], &body)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected["id"], id);
+    let inventory = handle(data.path(), "GET", &["agents"], &Value::Null)
+        .await
+        .unwrap()
+        .unwrap();
+    let agents = inventory.as_array().unwrap();
+    assert_eq!(agents.len(), 3);
+    assert_eq!(
+        agents
+            .iter()
+            .filter(|v| v["selected"] == true && v["ready"] == true)
+            .count(),
+        1
+    );
+    let reply = ask(
+        data.path(),
+        data.path(),
+        "Synthetic local transport marker 7824",
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply, "fixture reply");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires Python and all three supported CLIs; uses only local mock model endpoints"]
+fn installed_cli_wire() {
+    let bin = std::env::current_exe().unwrap();
+    let status = std::process::Command::new("python3")
+        .arg("-c")
+        .arg(include_str!("wire_fixture.py"))
+        .arg(bin)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

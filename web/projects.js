@@ -4,8 +4,9 @@ const feedback = '<span class="feedback" role="status"></span>';
 function bindPicker(form, name) {
   const picker = form.querySelector("[data-picker]");
   picker.onclick = () => action(picker, form.querySelector(".feedback"), "폴더 선택기를 여는 중…", async () => {
-    const folder = await post("/folder");
-    if (folder.path) form.elements[name].value = folder.path;
+    const picker = window.webkit?.messageHandlers?.vibeChooseFolder;
+    const path = picker ? await picker.postMessage(null) : (await post("/folder")).path;
+    if (path) form.elements[name].value = path;
     status(form.querySelector(".feedback"), "");
   });
 }
