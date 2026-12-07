@@ -1,4 +1,4 @@
-//! Vibe runs the Rust workspace service and the macOS status item in one process.
+//! Vibe runs the Rust workspace service and the macOS workspace window in one process.
 mod agent;
 #[cfg(target_os = "macos")]
 mod desktop;
@@ -73,7 +73,7 @@ fn options() -> Result<Options> {
                 std::process::exit(0)
             }
             Some("--help" | "-h") => {
-                println!("Vibe [--data 폴더] [--port 포트] [--headless]\n기본 실행은 macOS 메뉴 막대에 Vibe를 표시합니다.");
+                println!("Vibe [--data 폴더] [--port 포트] [--headless]\n기본 실행은 macOS에서 Vibe 작업 창을 엽니다.");
                 std::process::exit(0)
             }
             Some(arg) if arg.starts_with("-psn_") => {}

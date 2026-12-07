@@ -28,7 +28,7 @@ pub use macos::{run, show};
 
 #[cfg(not(target_os = "macos"))]
 pub fn run(_url: &str) -> Result<(), String> {
-    Err("데스크톱 상태 메뉴는 macOS에서 지원합니다.".into())
+    Err("데스크톱 작업 창은 macOS에서 지원합니다.".into())
 }
 
 #[cfg(not(target_os = "macos"))]

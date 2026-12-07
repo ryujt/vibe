@@ -5,7 +5,9 @@
                                    WKUIDelegate, WKScriptMessageHandlerWithReply>
 @property(nonatomic, strong) NSURL *launchURL;
 @property(nonatomic, strong) NSURL *workspaceURL;
-@property(nonatomic, strong) NSStatusItem *statusItem;
+@property(nonatomic, strong) WKWebView *preview;
+@property(nonatomic, strong) NSURL *previewURL;
+@property(nonatomic, strong) NSView *previewPanel;
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, copy) NSString *pendingRoute;
@@ -27,34 +29,6 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
 @implementation VibeDesktop
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-    NSStatusBarButton *button = self.statusItem.button;
-    NSImage *icon = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect rect) {
-        (void)rect;
-        NSBezierPath *mark = [NSBezierPath bezierPath];
-        [mark moveToPoint:NSMakePoint(2.5, 12.5)];
-        [mark lineToPoint:NSMakePoint(7, 4.5)];
-        [mark lineToPoint:NSMakePoint(15.5, 14)];
-        mark.lineWidth = 3.4;
-        mark.lineCapStyle = NSLineCapStyleRound;
-        mark.lineJoinStyle = NSLineJoinStyleRound;
-        [[NSColor blackColor] setStroke];
-        [mark stroke];
-        return YES;
-    }];
-    icon.template = YES;
-    button.image = icon;
-    button.toolTip = @"Vibe";
-    [button setAccessibilityLabel:@"Vibe"];
-
-    NSMenu *statusMenu = [[NSMenu alloc] initWithTitle:@"Vibe"];
-    addCommand(statusMenu, @"작업 공간 열기", @selector(openWorkspace:), @"o", self);
-    addCommand(statusMenu, @"프로젝트 목록", @selector(openProjects:), @"p", self);
-    addCommand(statusMenu, @"설정…", @selector(openSettings:), @",", self);
-    [statusMenu addItem:NSMenuItem.separatorItem];
-    addCommand(statusMenu, @"Vibe 종료", @selector(terminate:), @"q", NSApp);
-    self.statusItem.menu = statusMenu;
-
     NSMenu *main = [NSMenu new];
     NSMenu *app = [[NSMenu alloc] initWithTitle:@"Vibe"];
     [main addItemWithTitle:@"Vibe" action:nil keyEquivalent:@""].submenu = app;
@@ -71,7 +45,7 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     addCommand(edit, @"붙여넣기", @selector(paste:), @"v", nil);
     addCommand(edit, @"모두 선택", @selector(selectAll:), @"a", nil);
     NSApp.mainMenu = main;
-    [self prepareWorkspace];
+    [self openWorkspace:nil];
 }
 
 - (void)prepareWorkspace {
@@ -86,7 +60,6 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     self.web = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
     self.web.navigationDelegate = self;
     self.web.UIDelegate = self;
-    // Redeem the one-time launch grant while it is fresh, without opening a window.
     [self.web loadRequest:[NSURLRequest requestWithURL:self.launchURL]];
 }
 
@@ -122,6 +95,8 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     if (self.closing) return;
     if (route) self.pendingRoute = route;
     if (!self.window) [self createWindow];
+    if (self.window.contentView != self.web) self.window.contentView = self.web;
+    self.window.title = @"Vibe";
     [self.window deminiaturize:nil];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -130,14 +105,16 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     [self applyRoute];
 }
 - (void)openWorkspace:(id)sender { [self showRoute:nil]; }
-- (void)openProjects:(id)sender { [self showRoute:@"/projects"]; }
 - (void)openSettings:(id)sender { [self showRoute:@"/setup"]; }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
     [self openWorkspace:nil];
     return YES;
 }
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return NO; }
+- (void)windowWillClose:(NSNotification *)notification {
+    if (notification.object == self.window && !self.closing) [NSApp terminate:nil];
+}
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
     self.closing = YES;
     // Return to Rust so the server can stop its workers and release its instance lock.
@@ -157,29 +134,67 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
            url.port.integerValue > 0 && !url.user && !url.password && ![self isWorkspaceURL:url];
 }
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
-    if (![self isWorkspaceURL:web.URL]) return;
+    if (web != self.web || ![self isWorkspaceURL:web.URL]) return;
     self.loaded = YES;
     self.loadFailure = nil;
     [self applyRoute];
 }
+- (void)showPreview:(NSURL *)url {
+    if (![self.previewURL isEqual:url]) {
+        // Each launched result gets its own ephemeral cookie store and no workspace message handlers.
+        WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+        config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        self.preview = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
+        self.preview.navigationDelegate = self;
+        self.preview.UIDelegate = self;
+        self.previewURL = url;
+
+        NSView *panel = [[NSView alloc] initWithFrame:self.web.bounds];
+        NSButton *back = [NSButton buttonWithTitle:@"작업 공간으로 돌아가기"
+                                           target:self action:@selector(openWorkspace:)];
+        back.bezelStyle = NSBezelStyleRounded;
+        back.translatesAutoresizingMaskIntoConstraints = NO;
+        self.preview.translatesAutoresizingMaskIntoConstraints = NO;
+        [panel addSubview:back];
+        [panel addSubview:self.preview];
+        [NSLayoutConstraint activateConstraints:@[
+            [back.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:12],
+            [back.topAnchor constraintEqualToAnchor:panel.topAnchor constant:8],
+            [self.preview.topAnchor constraintEqualToAnchor:back.bottomAnchor constant:8],
+            [self.preview.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
+            [self.preview.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
+            [self.preview.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor]
+        ]];
+        self.previewPanel = panel;
+        [self.preview loadRequest:[NSURLRequest requestWithURL:url]];
+    }
+    self.window.title = @"실행 결과 · Vibe";
+    self.window.contentView = self.previewPanel;
+    [self.window makeFirstResponder:self.preview];
+}
+
+- (BOOL)isCurrentPreviewURL:(NSURL *)url {
+    return [self isPreviewURL:url] && [url.host isEqual:self.previewURL.host] &&
+           [url.port isEqual:self.previewURL.port];
+}
+
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
                                           decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
     NSURL *url = action.request.URL;
+    if (web != self.web) {
+        BOOL allowed = web == self.preview && [self isCurrentPreviewURL:url];
+        if (allowed && !action.targetFrame) [web loadRequest:action.request];
+        decision(allowed && action.targetFrame ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+        return;
+    }
     if (!action.targetFrame) {
-        if ([self isPreviewURL:url]) [NSWorkspace.sharedWorkspace openURL:url];
+        if ([self isWorkspaceFrame:action.sourceFrame] && [self isPreviewURL:url]) [self showPreview:url];
         decision(WKNavigationActionPolicyCancel);
         return;
     }
     decision([self isWorkspaceURL:url] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 
-- (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
-   forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
-    if (!action.targetFrame && [self isPreviewURL:action.request.URL]) {
-        [NSWorkspace.sharedWorkspace openURL:action.request.URL];
-    }
-    return nil;
-}
 - (void)reportNavigationFailure:(NSError *)error {
     if (error.code == NSURLErrorCancelled || self.closing) return;
     NSLog(@"Vibe workspace load failed (%@ %ld)", error.domain, (long)error.code);
@@ -205,13 +220,34 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     }];
 }
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    [self reportNavigationFailure:error];
+    if (web == self.web) [self reportNavigationFailure:error];
+    else if (web == self.preview && error.code != NSURLErrorCancelled) [self reportPreviewFailure];
 }
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    [self reportNavigationFailure:error];
+    if (web == self.web) [self reportNavigationFailure:error];
+    else if (web == self.preview && error.code != NSURLErrorCancelled) [self reportPreviewFailure];
+}
+
+- (void)reportPreviewFailure {
+    if (self.window.contentView != self.previewPanel || self.window.attachedSheet) return;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"실행 결과를 열 수 없습니다.";
+    [alert addButtonWithTitle:@"다시 열기"];
+    [alert addButtonWithTitle:@"작업 공간으로 돌아가기"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
+        if (result == NSAlertFirstButtonReturn) {
+            [self.preview loadRequest:[NSURLRequest requestWithURL:self.previewURL]];
+        } else {
+            [self openWorkspace:nil];
+        }
+    }];
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
+    if (web != self.web) {
+        if (web == self.preview) [web loadRequest:[NSURLRequest requestWithURL:self.previewURL]];
+        return;
+    }
     self.loaded = NO;
     NSURL *url = web.URL;
     if (![self isWorkspaceURL:url] || [url.path hasPrefix:@"/open/"]) url = self.workspaceURL;
@@ -228,9 +264,10 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     if (![self isWorkspaceFrame:message.frameInfo]) { reply(nil, @"작업 공간의 요청만 지원합니다."); return; }
     if ([message.name isEqual:@"vibeOpenPreview"]) {
         NSURL *url = [message.body isKindOfClass:NSString.class] ? [NSURL URLWithString:message.body] : nil;
-        if (![self isPreviewURL:url] || ![NSWorkspace.sharedWorkspace openURL:url]) {
+        if (![self isPreviewURL:url]) {
             reply(nil, @"실행 결과를 열 수 없습니다.");
         } else {
+            [self showPreview:url];
             reply(@YES, nil);
         }
         return;
@@ -247,7 +284,9 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
 }
 - (void)webView:(WKWebView *)web runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
       initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *))completion {
-    if (![self isWorkspaceFrame:frame]) { completion(nil); return; }
+    BOOL permitted = web == self.web ? [self isWorkspaceFrame:frame] :
+                     web == self.preview && frame.mainFrame && [self isCurrentPreviewURL:frame.request.URL];
+    if (!permitted) { completion(nil); return; }
     NSOpenPanel *panel = NSOpenPanel.openPanel;
     panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
     panel.canChooseDirectories = parameters.allowsDirectories;
@@ -267,7 +306,7 @@ int vibe_desktop_run(const char *launch_url) {
         if (![launch.scheme isEqual:@"http"] || !local ||
             launch.port.integerValue < 1 || launch.user || launch.password) return 1;
         NSApplication *app = NSApplication.sharedApplication;
-        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         VibeDesktop *delegate = [VibeDesktop new];
         delegate.launchURL = launch;
         delegate.workspaceURL = [NSURL URLWithString:@"/" relativeToURL:launch].absoluteURL;
@@ -278,7 +317,6 @@ int vibe_desktop_run(const char *launch_url) {
             [delegate.web.configuration.userContentController removeScriptMessageHandlerForName:name
                                                                                    contentWorld:WKContentWorld.pageWorld];
         }
-        if (delegate.statusItem) [NSStatusBar.systemStatusBar removeStatusItem:delegate.statusItem];
         app.delegate = nil;
         desktop = nil;
         return 0;

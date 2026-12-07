@@ -10,7 +10,7 @@ function bindPicker(form, name) {
     status(form.querySelector(".feedback"), "");
   });
 }
-export async function setup(agents, current, invalidate) {
+export async function setup(agents, current, invalidate, lastWorkspace) {
   const settings = await api("/settings");
   if (!current()) return;
   const missing = agents.filter(agent => !agent.installed);
@@ -26,12 +26,14 @@ export async function setup(agents, current, invalidate) {
     }).join("");
     return `<section class="agent-group"><h2>${title}</h2>${rows ? `<div class="list">${rows}</div>` : empty}</section>`;
   }
+  const header = agents.some(a => a.selected && a.ready)
+    ? link(lastWorkspace ? "작업으로 돌아가기" : "프로젝트 목록", lastWorkspace || "/projects") : "";
   show("setup", "시작 설정", `<div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p></div>
   <div class="scene"><form class="card stack" id="root-form"><label class="field">프로젝트 저장 폴더<input required name="root" value="${esc(settings.root)}"></label><small>폴더를 선택하거나 경로를 입력하세요. 새 프로젝트부터 적용됩니다.</small><div class="row"><button type="button" data-picker>폴더 선택</button><button>저장</button>${feedback}</div></form>
   <form class="stack" id="agent-form">${group("설치된 에이전트", agents.filter(a => a.installed), '<div class="notice">설치된 에이전트를 찾지 못했어요. 로컬 CLI를 설치한 뒤 다시 확인하세요.</div>')}
   ${group("설치되지 않은 에이전트", missing, '<small>모두 설치되었어요.</small>')}
   <div class="row"><button type="button" id="rescan">다시 확인</button></div>
-  <div class="notice row spread" id="skill-panel">${feedback}<button class="primary"></button></div></form></div>`);
+  <div class="notice row spread" id="skill-panel">${feedback}<button class="primary"></button></div></form></div>`, header);
   const root = $("#root-form");
   bindPicker(root, "root");
   root.onsubmit = event => {

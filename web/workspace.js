@@ -21,7 +21,7 @@ function shell(ctx, content, title) {
   const history = chats.map(chat => activeLink(chat.name || "새 채팅", base + "/chats/" + encodeURIComponent(chat.id), section === "chats" && id === chat.id)).join("");
   const tree = Object.entries(titles).map(([key, name]) => activeLink(name + (written(docs[key]) ? "" : " · 비어 있음"), base + "/documents/" + key, section === "documents" && key === id)).join("");
   mount(section === "documents" ? "document" : "chat", title, `<div class="shell"><aside class="side" id="sidebar"><span class="brand">vibe</span>${link("← 프로젝트 목록", "/projects", "")}<div class="stack"><strong>${esc(project.name)}</strong><button id="new-chat">＋ 새 채팅</button><small id="chat-status" role="status"></small></div>
-  <div><p class="caption">대화 이력</p><nav aria-label="대화 이력">${history || "<small>첫 대화를 기다리는 중</small>"}</nav></div><div><p class="caption">설계 문서</p><details open><summary>프로젝트 설계</summary>${tree}</details></div><small class="last">${esc(agent.name)} 연결됨</small></aside>
+  <div><p class="caption">대화 이력</p><nav aria-label="대화 이력">${history || "<small>첫 대화를 기다리는 중</small>"}</nav></div><div><p class="caption">설계 문서</p><details open><summary>프로젝트 설계</summary>${tree}</details></div><div class="last stack">${link("설정", "/setup", "")}<small>${esc(agent.name)} 연결됨</small></div></aside>
   <main class="workspace"><div class="top"><button type="button" id="menu" class="mobile-menu" aria-controls="sidebar" aria-expanded="false">메뉴</button><span>${esc(project.name)}　/　${section === "documents" ? "설계 문서" : "프로젝트 대화"}</span></div><div class="reading">${content}</div></main></div>`);
   $("#menu").onclick = event => {
     const open = $(".shell").classList.toggle("open");

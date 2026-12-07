@@ -1,6 +1,6 @@
 # Vibe
 
-Vibe는 설치된 Claude Code, Codex CLI 또는 Gemini CLI를 사용해 대화로 정적 웹 앱을 만들고 실행하는 Rust 기반 macOS 메뉴 막대 앱입니다. 상단의 Vibe 아이콘을 클릭해 **작업 공간 열기**, **프로젝트 목록**, **설정…**, **Vibe 종료**를 선택할 수 있습니다. 대화와 문서 편집은 앱 전용 창에서 진행하고, 생성한 웹 앱의 미리보기는 기본 브라우저에서 엽니다.
+Vibe는 설치된 Claude Code, Codex CLI 또는 Gemini CLI를 사용해 대화로 정적 웹 앱을 만드는 Rust 기반 macOS 데스크톱 앱입니다. 실행하면 작업 창이 열립니다. 같은 창에서 프로젝트를 선택하고, 설정을 바꾸고, 대화와 문서를 편집하고, 빌드한 웹 앱을 미리 볼 수 있습니다.
 
 ## macOS 설치본 만들기
 
@@ -12,7 +12,7 @@ Rust 1.90 이상과 Cargo, Python 3, Xcode Command Line Tools와 `project-guides
 
 패키징 스크립트는 상위 디렉터리에서 `project-guides`를 찾습니다. 다른 위치에 있으면 `VIBE_PROJECT_GUIDES=/path/to/project-guides ./scripts/package-macos.sh`로 지정하세요. **빌드할 때마다 원본 작업 폴더의 설치기로 스킬을 새로 추출**합니다. 커밋하기 전의 가이드 수정도 반영되며, 원본을 찾지 못하면 빌드를 중단합니다.
 
-현재 Mac의 아키텍처에 맞는 `dist/Vibe-macOS-arm64.pkg` 또는 `dist/Vibe-macOS-x86_64.pkg`가 생성됩니다. 패키지를 열어 설치한 뒤 응용 프로그램의 **Vibe**를 실행하세요. 실행 직후에는 메뉴 막대에 Vibe 아이콘이 나타납니다. 창을 닫아도 앱은 계속 실행되며, 아이콘을 눌러 작업을 이어갈 수 있습니다. 로컬 빌드는 앱에 ad-hoc 서명을 적용합니다. 외부 배포용 Developer ID 서명과 Apple 공증은 별도입니다.
+현재 Mac의 아키텍처에 맞는 `dist/Vibe-macOS-arm64.pkg` 또는 `dist/Vibe-macOS-x86_64.pkg`가 생성됩니다. 패키지를 열어 설치한 뒤 응용 프로그램의 **Vibe**를 실행하세요. 처음 실행하면 설정 화면이 열리고, 에이전트 설정을 마친 다음부터는 프로젝트 목록이 열립니다. 작업 창을 닫으면 앱이 종료됩니다. 로컬 빌드는 앱에 ad-hoc 서명을 적용합니다. 외부 배포용 Developer ID 서명과 Apple 공증은 별도입니다.
 
 ## 처음 사용하기
 

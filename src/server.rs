@@ -130,7 +130,7 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
     if !header(h, "cookie").split(';').any(|c| c.trim() == expected) {
         return error(
             StatusCode::FORBIDDEN,
-            "앱 메뉴에서 작업 공간을 열어 주세요.",
+            "Vibe를 다시 실행해 작업 공간을 열어 주세요.",
         );
     }
     let origin = header(h, "origin");

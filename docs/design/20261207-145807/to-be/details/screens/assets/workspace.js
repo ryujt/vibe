@@ -119,12 +119,12 @@ function safe(value) {
   return escapeText(value);
 }
 const brand = '<span class="brand">vibe</span>';
-const bar = (label) =>
+const bar = (label, action = "") =>
   '<header class="bar">' +
   brand +
   '<span class="mute">' +
   safe(label) +
-  "</span></header>";
+  "</span>" + action + "</header>";
 const note = (title, body, actions = "") =>
   '<div class="notice" role="status"><b>' +
   safe(title) +
@@ -184,7 +184,9 @@ function setup(state) {
     );
   }
   return (
-    bar("시작 설정") +
+    bar("시작 설정", ["chat", "document"].includes(query.get("fromScreen"))
+      ? link("작업으로 돌아가기", query.get("fromScreen"), query.get("fromScene"), { fromScreen: null, fromScene: null })
+      : "") +
     '<main class="place"><div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p><small>선택한 에이전트에 project-guides와 vibe-workflow 스킬을 설치할 수 있어요.</small></div><div class="scene">' +
     rootSetting() +
     body +
@@ -360,9 +362,10 @@ function sidebar() {
     "</nav></div>" +
     '<div><p class="caption">설계 문서</p><details open><summary>프로젝트 설계</summary>' +
     docLinks +
-    '</details></div><small class="last">' +
+    '</details></div><div class="last stack">' +
+    link("설정", "setup", "choose", { fromScreen: page, fromScene: branch() }, "") + "<small>" +
     safe(agent) +
-    " 연결됨</small></aside>"
+    " 연결됨</small></div></aside>"
   );
 }
 function shell(content, section) {
