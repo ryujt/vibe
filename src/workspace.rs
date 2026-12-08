@@ -2,7 +2,7 @@
 mod documents;
 use crate::save_json;
 use cap_std::{ambient_authority, fs::Dir};
-pub use documents::{read_document, save_document_edit};
+pub use documents::{document_types, read_document, save_document_edit};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -449,6 +449,7 @@ pub async fn handle(data: &Path, method: &str, parts: &[&str], body: &Value) -> 
             true,
         ),
         ("GET", ["projects", id, "chats", chat, "messages"]) => messages(data, id, chat),
+        ("GET", ["projects", id, "documents"]) => documents::list_documents(data, id),
         ("GET", ["projects", id, "documents", doc]) => read_document(data, id, doc),
         ("PUT", ["projects", id, "documents", doc]) => {
             save_document_edit(data, id, doc, field("content"), field("revision"), "")

@@ -18,13 +18,28 @@ pub(super) struct Edit {
 fn hash(content: &[u8]) -> String {
     hex::encode(Sha256::digest(content))
 }
+pub const DESIGN_DOCUMENTS: &[(&str, &str)] = &[
+    ("goal", "목표"),
+    ("features", "기능 목록"),
+    ("events", "이벤트 목록"),
+    ("navigation", "네비게이션 다이어그램"),
+    ("jobflow", "Job Flow"),
+];
+const LEGACY_DOCUMENTS: &[(&str, &str)] = &[
+    ("requirements", "요구사항"),
+    ("flow", "사용자 흐름"),
+    ("system", "시스템 설계"),
+];
+
+pub fn document_types() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DESIGN_DOCUMENTS.iter().chain(LEGACY_DOCUMENTS).copied()
+}
+
 fn name(id: &str) -> R<&str> {
-    match id {
-        "requirements" => Ok("요구사항"),
-        "flow" => Ok("사용자 흐름"),
-        "system" => Ok("시스템 설계"),
-        _ => Err(MISSING.into()),
-    }
+    document_types()
+        .find(|(key, _)| *key == id)
+        .map(|(_, title)| title)
+        .ok_or_else(|| MISSING.into())
 }
 fn kind(dir: &Dir, file: &str) -> R<Option<FileType>> {
     match dir.symlink_metadata(file) {
@@ -101,6 +116,28 @@ fn reconcile(c: &mut Catalog, i: usize, doc: &mut Value) -> bool {
     }
     changed
 }
+pub(super) fn list_documents(data: &Path, id: &str) -> R<Value> {
+    let _g = LOCK.lock().map_err(err)?;
+    let c = load(data)?;
+    let project = &c.projects[index(&c, id)?];
+    let root = bound(project)?;
+    let dir = folder(&root, false)?;
+    let mut items = Vec::new();
+    for (key, title) in document_types() {
+        let doc = contents(dir.as_ref(), key)?;
+        let legacy = LEGACY_DOCUMENTS.iter().any(|(old, _)| *old == key);
+        if legacy
+            && doc["revision"] == "missing"
+            && !project.revisions.iter().any(|edit| edit.document == key)
+        {
+            continue;
+        }
+        let written = !doc["content"].as_str().unwrap_or("").trim().is_empty();
+        items.push(json!({"id":key,"name":title,"written":written,"legacy":legacy}));
+    }
+    Ok(json!(items))
+}
+
 pub fn read_document(data: &Path, id: &str, doc_id: &str) -> R<Value> {
     let _g = LOCK.lock().map_err(err)?;
     let mut c = load(data)?;

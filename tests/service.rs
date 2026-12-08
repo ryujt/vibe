@@ -216,6 +216,82 @@ async fn headless_setup_turn_build_preview_and_restart() {
     restored.child.kill().await.unwrap();
 }
 
+#[tokio::test]
+async fn project_design_documents_are_generated_and_revised_independently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
+    let mut app = Service::start(root).await;
+    app.post("skills", json!({"agent":"claude"})).await;
+    let folder = root.join("design");
+    fs::create_dir(&folder).unwrap();
+    let project = app
+        .post("projects", json!({"name":"문서","path":folder}))
+        .await;
+    let base = format!("projects/{}/documents", project["id"].as_str().unwrap());
+    let expected = [
+        ("goal", "목표", "산책 경로를 저장한다."),
+        ("features", "기능 목록", "- 경로에 이름 붙이기"),
+        ("events", "이벤트 목록", "- 경로가 저장됨"),
+        ("navigation", "네비게이션 다이어그램", "```navigation\nHome --> Map : 경로 열기\n```"),
+        ("jobflow", "Job Flow", "```jobflow\nscope: 경로 저장\nObject: 사용자, 앱\n사용자.On저장 --> 앱.message.경로저장요청\n```"),
+    ];
+    let tree = app.get(&base).await;
+    assert_eq!(tree.as_array().unwrap().len(), expected.len());
+    assert!(!folder.join("docs").exists());
+    for (item, (id, name, body)) in tree.as_array().unwrap().iter().zip(expected) {
+        assert_eq!(
+            *item,
+            json!({"id":id,"name":name,"legacy":false,"written":false})
+        );
+        fs::write(
+            root.join("bin/answer.json"),
+            json!({"result":body,"is_error":false}).to_string(),
+        )
+        .unwrap();
+        let input = if id == "goal" {
+            "산책 기록 앱을 만들어요."
+        } else {
+            ""
+        };
+        let doc = app
+            .post(
+                &format!("{base}/{id}/generate"),
+                json!({"input":input,"revision":"missing"}),
+            )
+            .await;
+        assert_eq!(doc["content"], body);
+    }
+    let goal = app.get(&format!("{base}/goal")).await;
+    let revised = "산책 경로를 저장하고 다시 연다.";
+    fs::write(
+        root.join("bin/answer.json"),
+        json!({"result":revised,"is_error":false}).to_string(),
+    )
+    .unwrap();
+    app.post(
+        &format!("{base}/goal/generate"),
+        json!({"input":"다시 열기를 추가해 주세요.","revision":goal["revision"]}),
+    )
+    .await;
+    for (id, _, body) in expected {
+        assert_eq!(
+            fs::read_to_string(folder.join("docs").join(format!("{id}.md"))).unwrap(),
+            if id == "goal" { revised } else { body }
+        );
+    }
+    fs::write(folder.join("docs/requirements.md"), "이전 요구사항").unwrap();
+    let tree = app.get(&base).await;
+    let items = tree.as_array().unwrap();
+    assert_eq!(items.len(), 6);
+    assert!(items.iter().all(|item| item["written"] == true));
+    assert_eq!(
+        items[5],
+        json!({"id":"requirements","name":"요구사항","legacy":true,"written":true})
+    );
+    app.child.kill().await.unwrap();
+}
+
 #[cfg(target_os = "macos")]
 #[path = "cases/smartmd.rs"]
 mod smartmd;

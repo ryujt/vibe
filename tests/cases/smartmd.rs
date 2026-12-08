@@ -39,7 +39,7 @@ async fn chat_and_documents_render_in_webkit() {
         )
         .await;
     assert_eq!(reply["content"], smart);
-    let doc = format!("{base}/documents/requirements");
+    let doc = format!("{base}/documents/navigation");
     let empty = app.get(&doc).await;
     app.api(
         Method::PUT,

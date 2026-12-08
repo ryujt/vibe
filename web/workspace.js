@@ -1,6 +1,5 @@
 import { $, action, api, esc, errorText, link, mount, post, refresh, status } from "./ui.js";
 
-const titles = { requirements: "요구사항", flow: "사용자 흐름", system: "시스템 설계" };
 const drafts = new Map();
 const turns = new Map();
 const retryRequests = new Map();
@@ -19,9 +18,12 @@ function shell(ctx, content, title) {
   const { base, project, chats, docs, section, id, agent } = ctx;
   const activeLink = (label, path, selected) => `<a href="#${esc(path)}"${selected ? ' class="active" aria-current="page"' : ""}>${esc(label)}</a>`;
   const history = chats.map(chat => activeLink(chat.name || "새 채팅", base + "/chats/" + encodeURIComponent(chat.id), section === "chats" && id === chat.id)).join("");
-  const tree = Object.entries(titles).map(([key, name]) => activeLink(name + (written(docs[key]) ? "" : " · 비어 있음"), base + "/documents/" + key, section === "documents" && key === id)).join("");
+  const documentLinks = entries => entries.map(doc => activeLink(doc.name + (doc.written ? "" : " · 비어 있음"), base + "/documents/" + doc.id, section === "documents" && doc.id === id)).join("");
+  const tree = documentLinks(docs.filter(doc => !doc.legacy));
+  const legacy = docs.filter(doc => doc.legacy);
+  const archive = legacy.length ? `<details${legacy.some(doc => doc.id === id) ? " open" : ""}><summary>기존 문서</summary>${documentLinks(legacy)}</details>` : "";
   mount(section === "documents" ? "document" : "chat", title, `<div class="shell"><aside class="side" id="sidebar"><span class="brand">vibe</span>${link("← 프로젝트 목록", "/projects", "")}<div class="stack"><strong>${esc(project.name)}</strong><button id="new-chat">＋ 새 채팅</button><small id="chat-status" role="status"></small></div>
-  <div><p class="caption">대화 이력</p><nav aria-label="대화 이력">${history || "<small>첫 대화를 기다리는 중</small>"}</nav></div><div><p class="caption">설계 문서</p><details open><summary>프로젝트 설계</summary>${tree}</details></div><div class="last stack">${link("설정", "/setup", "")}<small>선택한 에이전트 · ${esc(agent.name)}</small></div></aside>
+  <div><p class="caption">대화 이력</p><nav aria-label="대화 이력">${history || "<small>첫 대화를 기다리는 중</small>"}</nav></div><div><p class="caption">설계 문서</p><details open><summary>프로젝트 설계</summary>${tree}</details>${archive}</div><div class="last stack">${link("설정", "/setup", "")}<small>선택한 에이전트 · ${esc(agent.name)}</small></div></aside>
   <main class="workspace"><div class="top"><button type="button" id="menu" class="mobile-menu" aria-controls="sidebar" aria-expanded="false">메뉴</button><span>${esc(project.name)}　/　${section === "documents" ? "설계 문서" : "프로젝트 대화"}</span></div><div class="reading">${content}</div></main></div>`);
   $("#menu").onclick = event => {
     const open = $(".shell").classList.toggle("open");
@@ -172,9 +174,9 @@ async function chatScreen(ctx) {
   if (retry && retryRequests.get(key)?.requestId === latest.id) retryRequests.delete(key);
   const thread = (messages || []).map(m => m.role === "user" ? `<div class="bubble">${smartContent(m.content)}</div>` :
     `<div class="answer"><b>${esc(m.role === "assistant" ? agent.name : m.role)}</b>${smartContent(m.content)}</div>`).join("");
-  const currentDoc = Object.keys(titles).find(doc => !written(docs[doc])) || "requirements";
+  const currentDoc = docs.find(doc => !doc.legacy && !doc.written) || docs[0];
   const prompts = chip(thread ? "다음에 어떤 기능을 추가하면 좋을까요?" : "무엇부터 정하면 좋을까요?") +
-    link(titles[currentDoc] + (written(docs[currentDoc]) ? " 확인하기" : " 문서 만들기"), base + "/documents/" + currentDoc) +
+    link(currentDoc.name + (currentDoc.written ? " 확인하기" : " 문서 만들기"), base + "/documents/" + currentDoc.id) +
     '<button type="button" id="build">빌드하기</button>';
   const waiting = turn ? `<p class="bubble plain">${esc(turn.input)}</p><div class="notice row spread" role="status"><span>답변 작성 중…</span><button id="cancel">작업 취소</button></div>` : "";
   shell(ctx, `<div class="chat-history"><header><h1>${esc(chat.name || "새 채팅")}</h1></header><section class="dialogue" aria-label="대화 내용">${thread || (turn ? "" : '<div class="card"><h2>무엇을 만들고 싶나요?</h2><p class="mute">사용할 사람과 필요한 기능을 한 문장으로 알려주세요.</p></div>')}</section>${waiting}
@@ -216,10 +218,10 @@ function renderSmartContent(ctx, folder = "") {
 
 async function documentScreen(ctx) {
   const { base, chats, id, docs } = ctx;
-  const doc = docs[id];
-  if (!doc) throw new Error("문서를 찾을 수 없습니다.");
   const key = base + "/documents/" + encodeURIComponent(id);
-  const name = titles[id];
+  const doc = await api(key);
+  if (!ctx.current()) return;
+  const name = doc.name;
   const exists = written(doc);
   const ask = preparing.has(key);
   const busy = pendingDocuments.has(key);
@@ -258,7 +260,8 @@ async function documentScreen(ctx) {
   } else {
     const create = $("#create-doc");
     if (create) create.onclick = () => action(create, $("#feedback"), "기존 요구사항 확인 중…", async () => {
-      let requirement = docs.requirements.content.trim();
+      if (docs.some(item => item.written)) return generate("프로젝트 설계 문서를 바탕으로 작성해 주세요.");
+      let requirement = "";
       const ordered = [chatID, ...chats.map(chat => chat.id)].filter(Boolean);
       for (const candidate of new Set(ordered)) {
         if (requirement || !ctx.current()) break;
@@ -277,10 +280,9 @@ async function documentScreen(ctx) {
   showNotice(key);
 }
 export async function workspace(ctx) {
-  const entries = await Promise.all(Object.keys(titles).map(async key =>
-    [key, await api(ctx.base + "/documents/" + key)]));
+  const docs = await api(ctx.base + "/documents");
   if (!ctx.current()) return;
-  ctx.docs = Object.fromEntries(entries);
+  ctx.docs = docs;
   if (ctx.section === "documents") return documentScreen(ctx);
   if (!ctx.section || ctx.section === "chats") return chatScreen(ctx);
   throw new Error("화면을 찾을 수 없습니다.");
