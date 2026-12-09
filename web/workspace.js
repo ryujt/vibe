@@ -7,6 +7,7 @@ const notices = new Map();
 const rememberedChat = new Map();
 const preparing = new Set();
 const pendingDocuments = new Set();
+let preferredSidebarWidth;
 
 const composer = (label, hint, disabled = false) => `<form id="composer" class="composer"><textarea name="input" required rows="1" aria-label="${label}" placeholder="${hint}" ${disabled ? "disabled" : ""}></textarea><div class="row"><button class="primary" ${disabled ? "disabled" : ""}>보내기 ↑</button></div></form>`;
 const written = doc => Boolean(doc.content.trim());
@@ -24,7 +25,9 @@ function shell(ctx, content, title) {
   const archive = legacy.length ? `<details${legacy.some(doc => doc.id === id) ? " open" : ""}><summary>기존 문서</summary>${documentLinks(legacy)}</details>` : "";
   mount(section === "documents" ? "document" : "chat", title, `<div class="shell"><aside class="side" id="sidebar"><span class="brand">vibe</span>${link("← 프로젝트 목록", "/projects", "")}<div class="stack"><strong>${esc(project.name)}</strong><button id="new-chat">＋ 새 채팅</button><small id="chat-status" role="status"></small></div>
   <div><p class="caption">대화 이력</p><nav aria-label="대화 이력">${history || "<small>첫 대화를 기다리는 중</small>"}</nav></div><div><p class="caption">설계 문서</p><details open><summary>프로젝트 설계</summary>${tree}</details>${archive}</div><div class="last stack">${link("설정", "/setup", "")}<small>선택한 에이전트 · ${esc(agent.name)}</small></div></aside>
+  <div class="sidebar-resizer" role="separator" tabindex="0" aria-label="사이드바 너비" aria-orientation="vertical" aria-controls="sidebar"></div>
   <main class="workspace"><div class="top"><button type="button" id="menu" class="mobile-menu" aria-controls="sidebar" aria-expanded="false">메뉴</button><span>${esc(project.name)}　/　${section === "documents" ? "설계 문서" : "프로젝트 대화"}</span></div><div class="reading">${content}</div></main></div>`);
+  bindSidebarResize(ctx.signal);
   $("#menu").onclick = event => {
     const open = $(".shell").classList.toggle("open");
     event.currentTarget.setAttribute("aria-expanded", String(open));
@@ -34,6 +37,48 @@ function shell(ctx, content, title) {
     const chat = await post(base + "/chats");
     if (ctx.current()) location.hash = base + "/chats/" + encodeURIComponent(chat.id);
   });
+}
+function bindSidebarResize(signal) {
+  const shell = $(".shell");
+  const handle = $(".sidebar-resizer");
+  const minimum = 144;
+  const maximum = () => Math.min(480, Math.floor(shell.clientWidth / 2));
+  const clamp = width => Math.max(minimum, Math.min(maximum(), Math.round(width)));
+  function update() {
+    const width = clamp(preferredSidebarWidth ?? Math.min(shell.clientWidth * 0.15, 252));
+    shell.style.setProperty("--sidebar-width", width + "px");
+    handle.setAttribute("aria-valuenow", width);
+    handle.setAttribute("aria-valuetext", width + "픽셀");
+    handle.setAttribute("aria-valuemax", maximum());
+  }
+  function resize(width) {
+    preferredSidebarWidth = clamp(width);
+    update();
+  }
+  handle.setAttribute("aria-valuemin", minimum);
+  update();
+  window.addEventListener("resize", update, { signal });
+
+  let grabOffset;
+  handle.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    grabOffset = event.clientX - $("#sidebar").getBoundingClientRect().width;
+    handle.setPointerCapture(event.pointerId);
+  };
+  handle.onpointermove = event => {
+    if (handle.hasPointerCapture(event.pointerId)) resize(event.clientX - grabOffset);
+  };
+  handle.onkeydown = event => {
+    const width = $("#sidebar").getBoundingClientRect().width;
+    switch (event.key) {
+      case "ArrowLeft": resize(width - 16); break;
+      case "ArrowRight": resize(width + 16); break;
+      case "Home": resize(minimum); break;
+      case "End": resize(maximum()); break;
+      default: return;
+    }
+    event.preventDefault();
+  };
 }
 function bindComposer(key, submit) {
   const form = $("#composer");

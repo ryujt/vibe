@@ -211,9 +211,28 @@ textarea {
   color: inherit;
 }
 .shell {
+  position: relative;
   display: grid;
-  grid-template-columns: 252px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100dvh;
+  --sidebar-width: min(15%, 252px);
+}
+.sidebar-resizer {
+  position: absolute;
+  inset-block: 0;
+  left: var(--sidebar-width);
+  transform: translateX(-50%);
+  width: 10px;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.sidebar-resizer:is(:hover, :active, :focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  background: #167d6f;
 }
 .side {
   background: #eef1ea;
@@ -281,9 +300,6 @@ textarea {
   padding: clamp(28px, 5vw, 60px) clamp(16px, 4vw, 40px) 36px;
   display: grid;
   gap: 24px;
-}
-:is([data-page="chat"], [data-page="document"]) .shell {
-  grid-template-columns: min(15%, 252px) minmax(0, 1fr);
 }
 :is([data-page="chat"], [data-page="document"]) .reading {
   width: 100%;
@@ -402,7 +418,8 @@ textarea {
   .shell {
     display: block;
   }
-  .side {
+  .side,
+  .sidebar-resizer {
     display: none;
   }
   .shell.open .side {

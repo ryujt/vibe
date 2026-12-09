@@ -116,7 +116,7 @@ async fn unknown_routes_and_invalid_requests() {
     .await
     .unwrap()
     .is_err());
-    assert!(ask(tmp.path(), tmp.path(), "hello").await.is_err());
+    assert!(ask(tmp.path(), "hello", &BTreeMap::new()).await.is_err());
 }
 
 #[cfg(unix)]
@@ -154,8 +154,8 @@ async fn isolated_cli_client() {
     );
     let reply = ask(
         data.path(),
-        data.path(),
         "Synthetic local transport marker 7824",
+        &BTreeMap::new(),
     )
     .await
     .unwrap();

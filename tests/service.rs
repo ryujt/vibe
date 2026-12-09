@@ -217,6 +217,46 @@ async fn headless_setup_turn_build_preview_and_restart() {
 }
 
 #[tokio::test]
+async fn chat_and_document_edits_can_read_later_design_sections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
+    let mut app = Service::start(root).await;
+    app.post("skills", json!({"agent":"claude"})).await;
+    let folder = root.join("design");
+    fs::create_dir_all(folder.join("docs")).unwrap();
+    fs::write(
+        folder.join("docs/features.md"),
+        format!(
+            "{}\n## Acceptance criteria\nDesign detail 947",
+            "요구사항 ".repeat(1600)
+        ),
+    )
+    .unwrap();
+    let project = app
+        .post("projects", json!({"name":"설계 참조", "path":folder}))
+        .await;
+    let base = format!("projects/{}", project["id"].as_str().unwrap());
+    let chats = app.get(&format!("{base}/chats")).await;
+    let turns = format!("{base}/chats/{}/turns", chats[0]["id"].as_str().unwrap());
+    let request = "design lookup fixture";
+    let reply = app.post(&turns, json!({"input":request})).await;
+    assert_eq!(reply["content"], "설계 확인 완료");
+    let edited = app
+        .post(
+            &format!("{base}/documents/goal/generate"),
+            json!({"input":request, "revision":"missing"}),
+        )
+        .await;
+    assert_eq!(edited["content"], "설계 확인 완료");
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "lookup\nlookup\n"
+    );
+    app.child.kill().await.unwrap();
+}
+
+#[tokio::test]
 async fn project_design_documents_are_generated_and_revised_independently() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
