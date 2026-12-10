@@ -14,6 +14,11 @@ struct Preview {
 }
 static PREVIEWS: LazyLock<Mutex<BTreeMap<PathBuf, Preview>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
+pub(crate) fn stop_preview(key: &Path) {
+    if let Some(preview) = PREVIEWS.lock().unwrap().remove(key) {
+        preview.worker.abort();
+    }
+}
 pub(super) async fn serve(key: &Path, hash: &str, assets: Snapshot) -> R<Value> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await

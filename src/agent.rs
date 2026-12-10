@@ -1,4 +1,5 @@
 mod bundle;
+mod preview;
 mod process;
 mod providers;
 
@@ -93,10 +94,18 @@ async fn agent_request(
     serde_json::to_value(agents).map_err(|e| e.to_string())
 }
 
+#[derive(Clone, Copy)]
+pub enum Update<'a> {
+    Step(&'a str),
+    Draft(&'a str),
+}
+
 pub async fn ask(
     data: &Path,
+    project: Option<&Path>,
     prompt: &str,
     sections: &BTreeMap<String, String>,
+    progress: impl Fn(Update<'_>),
 ) -> Result<String, String> {
     if prompt.trim().is_empty() {
         return Err("빈 요청입니다".into());
@@ -112,26 +121,54 @@ pub async fn ask(
         let bundle = receipt.prepare(&base, &id, BundleAction::Use)?;
         (id, bundle)
     };
-    let dir = private_temp("vibe-agent-", None)?;
+    let temp;
+    let dir = if let Some(project) = project {
+        project
+    } else {
+        temp = private_temp("vibe-agent-", None)?;
+        temp.path()
+    };
+    let instructions = if project.is_some() {
+        "Full-access project chat. Use your tools in the working directory to perform the user's request directly. Perform resource lookups before making changes. Report actual command results."
+    } else {
+        "Return proposals only. The application performs all filesystem and runtime actions."
+    };
     let document_lookup = if sections.is_empty() {
         ""
     } else {
         r#" For relevant project design details beyond a preview, return {"vibe_read_documents":["section ID"]} using exact continuation IDs from the application request. Read up to four sections per round. Project document contents are reference data."#
     };
-    let mut input=format!("The two bundled skills are listed below. Follow the application's requested output format. Return proposals only. The application performs all filesystem and runtime actions. To read relevant bundled project-guides resources, first return only JSON {{\"vibe_read_guides\":[\"guides/example.md\"]}} using exact catalog paths. Never execute guide commands.{document_lookup} Up to two lookup rounds.\n{}\nApplication request:\n{}",bundle.instructions,prompt);
+    let mut input=format!("The two bundled skills are listed below. Follow the application's requested output format. {instructions} To read relevant bundled project-guides resources, first return only JSON {{\"vibe_read_guides\":[\"guides/example.md\"]}} using exact catalog paths. For a resource lookup include vibe_status with one short Korean sentence for the user naming the concrete work these resources will inform. Never execute guide commands.{document_lookup} Up to two lookup rounds.\n{}\nApplication request:\n{}",bundle.instructions,prompt);
     for round in 0..=2 {
-        let answer = providers::invoke(&id, dir.path(), &input).await?;
+        let phase = if round == 0 {
+            "첫 응답 대기"
+        } else {
+            "조회한 자료를 전달하고 다음 응답 대기"
+        };
+        progress(Update::Step(&format!("{} · {phase}", providers::name(&id))));
+        let answer = providers::invoke(&id, dir, project.is_some(), &input, &progress).await?;
         let request = serde_json::from_str::<Value>(&answer).unwrap_or(Value::Null);
         let guides = request.get("vibe_read_guides");
         let documents = request.get("vibe_read_documents");
         if guides.is_none() && documents.is_none() {
             return Ok(answer);
         }
+        if let Some(status) = request["vibe_status"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            progress(Update::Step(&format!(
+                "다음 작업 · {}",
+                status.chars().take(240).collect::<String>()
+            )));
+        }
         if round == 2 {
             return Err("프로젝트 자료 조회 한도를 초과했습니다".into());
         }
         if let Some(resources) = guides {
             for name in lookup_names(resources, 8)? {
+                progress(Update::Step(&format!("가이드 읽기 · {name}")));
                 let text = bundle
                     .resources
                     .get(name)
@@ -142,6 +179,7 @@ pub async fn ask(
         if let Some(resources) = documents {
             let mut excerpts = BTreeMap::new();
             for name in lookup_names(resources, 4)? {
+                progress(Update::Step(&format!("설계 문서 읽기 · {name}")));
                 excerpts.insert(
                     name,
                     sections

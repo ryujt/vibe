@@ -11,6 +11,7 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
 };
+pub(crate) use preview::stop_preview;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -36,11 +37,28 @@ fn excluded(n: &str) -> bool {
     n.starts_with('.') || matches!(n, "node_modules" | "docs" | "dist" | "vendor")
 }
 pub fn editable(n: &str) -> bool {
-    !n.is_empty()
-        && n.len() <= 240
-        && !n.contains(['\\', ':', '\0'])
-        && !n.split('/').any(|s| s.is_empty() || excluded(s))
-        && matches!(extension(n), "html" | "css" | "js" | "mjs")
+    let (parents, file) = n.rsplit_once('/').map_or((None, n), |(p, f)| (Some(p), f));
+    n.len() <= 240
+        && !n.contains(['\\', ':'])
+        && !n.chars().any(char::is_control)
+        && !matches!(file, "package-lock.json" | "npm-shrinkwrap.json")
+        && parents.is_none_or(|p| p.split('/').all(|s| !s.is_empty() && !excluded(s)))
+        && (matches!(file, ".gitignore" | ".env.example" | "README.md")
+            || (!excluded(file)
+                && matches!(
+                    extension(file),
+                    "html"
+                        | "css"
+                        | "js"
+                        | "mjs"
+                        | "cjs"
+                        | "jsx"
+                        | "ts"
+                        | "tsx"
+                        | "json"
+                        | "sql"
+                        | "svg"
+                )))
 }
 fn public(n: &str) -> bool {
     matches!(
@@ -63,24 +81,40 @@ fn public(n: &str) -> bool {
             | "webmanifest"
     )
 }
-fn walk(dir: &Dir, prefix: &str, files: &mut Snapshot, total: &mut usize) -> R<()> {
+#[derive(Clone, Copy)]
+enum Inputs {
+    Public,
+    Source,
+    Manifests,
+}
+
+fn walk(dir: &Dir, prefix: &str, files: &mut Snapshot, total: &mut usize, inputs: Inputs) -> R<()> {
     for entry in dir.entries().map_err(err)? {
         let entry = entry.map_err(err)?;
         let raw = entry.file_name();
         let Some(name) = raw.to_str() else { continue };
-        if excluded(name) {
-            continue;
-        }
         let path = format!("{prefix}{name}");
         let kind = entry.file_type().map_err(err)?;
         if kind.is_dir() {
+            if excluded(name)
+                || (matches!(inputs, Inputs::Manifests) && matches!(name, "build" | "coverage"))
+            {
+                continue;
+            }
             walk(
                 &dir.open_dir(name).map_err(err)?,
                 &format!("{path}/"),
                 files,
                 total,
+                inputs,
             )?;
-        } else if kind.is_file() && public(name) {
+        } else if kind.is_file()
+            && match inputs {
+                Inputs::Public => !excluded(name) && public(name),
+                Inputs::Source => (!excluded(name) && public(name)) || editable(&path),
+                Inputs::Manifests => name == "package.json",
+            }
+        {
             if files.len() >= 2048 {
                 return Err("웹 파일 수가 2048개를 넘습니다".into());
             }
@@ -101,11 +135,14 @@ fn walk(dir: &Dir, prefix: &str, files: &mut Snapshot, total: &mut usize) -> R<(
 }
 pub fn snapshot(dir: &Path) -> R<Snapshot> {
     let root = Dir::open_ambient_dir(dir, ambient_authority()).map_err(err)?;
-    snapshot_root(&root)
+    snapshot_root(&root, Inputs::Public)
 }
-fn snapshot_root(root: &Dir) -> R<Snapshot> {
+pub fn source_snapshot(root: &Dir) -> R<Snapshot> {
+    snapshot_root(root, Inputs::Source)
+}
+fn snapshot_root(root: &Dir, inputs: Inputs) -> R<Snapshot> {
     let mut files = BTreeMap::new();
-    walk(root, "", &mut files, &mut 0)?;
+    walk(root, "", &mut files, &mut 0, inputs)?;
     Ok(files)
 }
 fn digest(s: &Snapshot) -> String {
@@ -261,14 +298,30 @@ pub fn apply(
         return commit();
     }
     if changes.len() > 24 {
-        return Err("한 번에 수정할 수 있는 파일 수를 넘었습니다".into());
+        return Err(format!(
+            "한 요청에서 파일 {}개를 제안했습니다. 24개 이하로 나누어 주세요.",
+            changes.len()
+        ));
     }
     let root = crate::workspace::project_dir(data, id)?;
     let mut seen = BTreeSet::new();
     let mut entries = vec![];
     for c in changes {
-        if !editable(&c.path) || c.content.len() > MAX_TEXT || !seen.insert(&c.path) {
-            return Err("파일 경로, 중복 또는 크기 제한을 확인해 주세요".into());
+        if !editable(&c.path) {
+            return Err(format!("저장할 수 없는 파일 경로나 형식입니다: {}", c.path));
+        }
+        if c.content.len() > MAX_TEXT {
+            return Err(format!(
+                "{} 파일이 256 KiB를 초과했습니다 ({}바이트).",
+                c.path,
+                c.content.len()
+            ));
+        }
+        if !seen.insert(&c.path) {
+            return Err(format!(
+                "한 응답에서 파일 경로가 중복되었습니다: {}",
+                c.path
+            ));
         }
         let before = base.get(&c.path);
         if source_file(&root, &c.path)?.as_ref() != before {
@@ -281,7 +334,7 @@ pub fn apply(
             existed: before.is_some(),
         });
     }
-    if digest(base) != digest(&snapshot_root(&root)?) {
+    if digest(base) != digest(&source_snapshot(&root)?) {
         return Err("응답 작성 중 프로젝트 파일이 변경되었습니다".into());
     }
     let journal = Journal {

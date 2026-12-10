@@ -30,6 +30,36 @@ fn manifest(root: &Path) -> Value {
     serde_json::from_slice(&fs::read(generation(root).join("manifest.json")).unwrap()).unwrap()
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires a macOS graphical session, Cocoa/WebKit, and Xcode Command Line Tools"]
+async fn project_deletion_choices_in_webkit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
+    let reader = webkit::compile(root).await;
+    let app = Service::start(root).await;
+    app.post("skills", json!({"agent":"claude"})).await;
+    let keep = root.join("keep");
+    let remove = root.join("remove");
+    for dir in [&keep, &remove] {
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("file.txt"), "contents").unwrap();
+    }
+    let first = app.post("projects", json!({"path":keep})).await;
+    let second = app.post("projects", json!({"path":remove})).await;
+    webkit::run(
+        root,
+        &reader,
+        "delete-project-browser.js",
+        json!({"keepId":first["id"], "removeId":second["id"]}),
+    )
+    .await;
+    assert_eq!(fs::read(keep.join("file.txt")).unwrap(), b"contents");
+    assert!(!remove.exists());
+    assert_eq!(app.get("projects").await, json!([]));
+}
+
 async fn create_chat(app: &Service, root: &Path) -> String {
     let folder = root.join("fixture-project");
     fs::create_dir(&folder).unwrap();

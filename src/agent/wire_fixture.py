@@ -13,7 +13,7 @@ import tempfile
 import threading
 
 
-def stream(provider, reply):
+def stream(provider, reply, background=False):
     if provider == "claude":
         events = [
             ("message_start", {"message": {"id":"msg_local","type":"message","role":"assistant","model":"test","content":[],"stop_reason":None,"usage":{"input_tokens":1,"output_tokens":0}}}),
@@ -23,6 +23,14 @@ def stream(provider, reply):
             ("message_delta", {"delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}),
             ("message_stop", {}),
         ]
+        if reply is None:
+            block = {"type":"tool_use","id":"tool_local_test","name":"Bash","input":{}}
+            args = {"command":"npm test","description":"Run the local project test"}
+            if background:
+                args = {"command":"sh background.sh","description":"Start the fixture background task","run_in_background":True}
+            events[1] = ("content_block_start", {"index":0,"content_block":block})
+            events[2] = ("content_block_delta", {"index":0,"delta":{"type":"input_json_delta","partial_json":json.dumps(args)}})
+            events[4][1]["delta"]["stop_reason"] = "tool_use"
     elif provider == "codex":
         message = {"type":"message","id":"msg_local","role":"assistant","content":[]}
         events = [
@@ -45,6 +53,19 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         data = self.rfile.read(int(self.headers["content-length"]))
         text = data.decode()
+        if self.server.provider == "claude" and "Direct project execution fixture" in text:
+            payload = json.loads(text)
+            assert any(tool.get("name") == "Bash" for tool in payload["tools"])
+            results = [block for msg in payload["messages"] if isinstance(msg["content"], list)
+                       for block in msg["content"] if block.get("tool_use_id") == "tool_local_test"]
+            background = "background completion fixture" in text
+            if results:
+                assert not results[-1].get("is_error")
+                if not background:
+                    assert "VIBE_TEST_PASSED" in str(results[-1])
+            reply = "background started" if background else "npm test passed"
+            self.respond(stream("claude", reply if results else None, background))
+            return
         if "Synthetic local transport marker 7824" not in text:
             self.send_error(400)
             return
@@ -58,7 +79,9 @@ class Fixture(BaseHTTPRequestHandler):
         got_guide = "[project-guides/guides/navigation-diagram-guide.md]" in text
         self.server.observed.append(got_guide)
         reply = "fixture reply" if got_guide else '{"vibe_read_guides":["guides/navigation-diagram-guide.md"]}'
-        body=stream(self.server.provider,reply)
+        self.respond(stream(self.server.provider,reply))
+
+    def respond(self, body):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length",str(len(body)))

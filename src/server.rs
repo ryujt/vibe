@@ -222,7 +222,26 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
         }
     }
     let m = method.as_str();
+    let _delete_guard = if let ("DELETE", ["projects", id]) = (m, parts.as_slice()) {
+        match app.project_lock(id).try_lock_owned() {
+            Ok(guard) => Some(guard),
+            Err(_) => {
+                return error(
+                    StatusCode::CONFLICT,
+                    "진행 중인 프로젝트 작업이 끝난 뒤 다시 삭제해 주세요.",
+                )
+            }
+        }
+    } else {
+        None
+    };
     if let Some(answer) = workspace::handle(&app.data, m, &parts, &body).await {
+        if let ("DELETE", ["projects", id]) = (m, parts.as_slice()) {
+            if answer.is_ok() {
+                site::stop_preview(&app.data.join("builds").join(id));
+                app.jobs.close_events(id);
+            }
+        }
         return match answer {
             Ok(value)
                 if matches!(

@@ -2,6 +2,67 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires a macOS graphical session, Cocoa/WebKit, and Xcode Command Line Tools"]
+async fn composer_progress_and_node_react_files_in_webkit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
+    let reader = webkit::compile(root).await;
+    let app = Service::start(root).await;
+    app.post("skills", json!({"agent":"claude"})).await;
+    let folder = root.join("fixture");
+    fs::create_dir(&folder).unwrap();
+    let project = app.post("projects", json!({"path":folder})).await;
+    let base = format!("projects/{}", project["id"].as_str().unwrap());
+    let chat = app.get(&format!("{base}/chats")).await;
+    let chat = format!("{base}/chats/{}", chat[0]["id"].as_str().unwrap());
+    let files = json!([
+        {"path":"package.json","content":r#"{"scripts":{"dev":"node server.mjs","test":"node --test"},"dependencies":{"react":"^19.0.0"}}"#},
+        {"path":"server.mjs","content":"import http from 'node:http'; http.createServer((req,res)=>res.end('ok')).listen(0,'127.0.0.1');"},
+        {"path":"src/App.jsx","content":"export default function App() { return <h1>Local</h1>; }"},
+        {"path":"README.md","content":"npm install, npm run dev, npm test"}
+    ]);
+    let answer = json!({"type":"result","result":json!({"reply":"프로젝트를 작성했습니다. [로컬 서버](http://127.0.0.1:5173/) · [웹 링크](https://example.com/result)","files":files}).to_string()});
+    fs::write(root.join("bin/answer.json"), answer.to_string()).unwrap();
+    let attachments = [root.join("설계 문서.md"), root.join("두 번째.png")];
+    for path in &attachments {
+        fs::write(path, "attachment fixture").unwrap();
+    }
+    webkit::run(
+        root,
+        &reader,
+        "composer-browser.js",
+        json!({"chatRoute":format!("/{chat}"),"docRoute":format!("/{base}/documents/goal"),"externalURLs":["http://127.0.0.1:5173/", "https://example.com/result"],"dropPaths":attachments}),
+    )
+    .await;
+    for file in files.as_array().unwrap() {
+        assert_eq!(
+            fs::read_to_string(folder.join(file["path"].as_str().unwrap())).unwrap(),
+            file["content"]
+        );
+    }
+    let history = app.get(&format!("{chat}/messages")).await;
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    let mut lines = history[0]["content"].as_str().unwrap().lines();
+    assert_eq!(lines.next(), Some("composer progress fixture"));
+    assert_eq!(lines.next(), Some("두 번째 줄"));
+    use std::os::unix::fs::MetadataExt;
+    for original in attachments {
+        let received = Path::new(lines.next().unwrap());
+        assert!(received.is_absolute());
+        assert_eq!(
+            fs::metadata(received).unwrap().ino(),
+            fs::metadata(original).unwrap().ino()
+        );
+    }
+    assert!(lines.next().is_none());
+    assert_eq!(
+        app.get(&format!("{base}/documents/goal")).await["content"],
+        "# 수정된 설계"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a macOS graphical session, Cocoa/WebKit, and Xcode Command Line Tools"]
 async fn chat_and_documents_render_in_webkit() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

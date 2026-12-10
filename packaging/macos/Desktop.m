@@ -1,6 +1,32 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 
+@interface WorkspaceWebView : WKWebView
+@property(nonatomic, copy) NSArray<NSString *> *droppedPaths;
+@end
+
+@implementation WorkspaceWebView
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    self.droppedPaths = nil;
+    return [super draggingEntered:sender];
+}
+- (void)captureFileDrop:(NSPasteboard *)pasteboard {
+    NSArray<NSURL *> *urls = [pasteboard readObjectsForClasses:@[NSURL.class]
+                                options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    NSMutableArray *paths = [NSMutableArray array];
+    for (NSURL *url in urls) {
+        if (url.isFileURL && url.path.isAbsolutePath) [paths addObject:url.path];
+    }
+    self.droppedPaths = paths;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    [self captureFileDrop:sender.draggingPasteboard];
+    BOOL handled = [super performDragOperation:sender];
+    if (!handled) self.droppedPaths = nil;
+    return handled;
+}
+@end
+
 @interface VibeDesktop : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate,
                                    WKUIDelegate, WKScriptMessageHandlerWithReply>
 @property(nonatomic, strong) NSURL *launchURL;
@@ -52,12 +78,12 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     if (self.web) return;
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
-    for (NSString *name in @[@"vibeChooseFolder", @"vibeOpenPreview"]) {
+    for (NSString *name in @[@"vibeChooseFolder", @"vibeOpenPreview", @"vibeDroppedPaths"]) {
         [config.userContentController addScriptMessageHandlerWithReply:self
                                                           contentWorld:WKContentWorld.pageWorld
                                                                   name:name];
     }
-    self.web = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
+    self.web = [[WorkspaceWebView alloc] initWithFrame:NSZeroRect configuration:config];
     self.web.navigationDelegate = self;
     self.web.UIDelegate = self;
     [self.web loadRequest:[NSURLRequest requestWithURL:self.launchURL]];
@@ -181,6 +207,17 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
                                           decisionHandler:(void (^)(WKNavigationActionPolicy))decision {
     NSURL *url = action.request.URL;
+    BOOL workspaceLink = web == self.web && [self isWorkspaceFrame:action.sourceFrame];
+    BOOL previewLink = web == self.preview && action.sourceFrame.mainFrame &&
+                       [self isCurrentPreviewURL:action.sourceFrame.request.URL] &&
+                       ![self isCurrentPreviewURL:url];
+    if (action.navigationType == WKNavigationTypeLinkActivated && (workspaceLink || previewLink) &&
+        [@[@"https", @"http"] containsObject:url.scheme.lowercaseString ?: @""] && url.host.length &&
+        !url.user && !url.password && ![self isWorkspaceURL:url]) {
+        decision(WKNavigationActionPolicyCancel);
+        [NSWorkspace.sharedWorkspace openURL:url];
+        return;
+    }
     if (web != self.web) {
         BOOL allowed = web == self.preview && [self isCurrentPreviewURL:url];
         if (allowed && !action.targetFrame) [web loadRequest:action.request];
@@ -188,7 +225,6 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
         return;
     }
     if (!action.targetFrame) {
-        if ([self isWorkspaceFrame:action.sourceFrame] && [self isPreviewURL:url]) [self showPreview:url];
         decision(WKNavigationActionPolicyCancel);
         return;
     }
@@ -262,6 +298,13 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
                                                           replyHandler:(void (^)(id, NSString *))reply {
     if (![self isWorkspaceFrame:message.frameInfo]) { reply(nil, @"작업 공간의 요청만 지원합니다."); return; }
+    if ([message.name isEqual:@"vibeDroppedPaths"]) {
+        WorkspaceWebView *workspace = (WorkspaceWebView *)self.web;
+        NSArray *paths = workspace.droppedPaths ?: @[];
+        workspace.droppedPaths = nil;
+        reply(paths, nil);
+        return;
+    }
     if ([message.name isEqual:@"vibeOpenPreview"]) {
         NSURL *url = [message.body isKindOfClass:NSString.class] ? [NSURL URLWithString:message.body] : nil;
         if (![self isPreviewURL:url]) {
@@ -313,7 +356,7 @@ int vibe_desktop_run(const char *launch_url) {
         desktop = delegate;
         app.delegate = delegate;
         [app run];
-        for (NSString *name in @[@"vibeChooseFolder", @"vibeOpenPreview"]) {
+        for (NSString *name in @[@"vibeChooseFolder", @"vibeOpenPreview", @"vibeDroppedPaths"]) {
             [delegate.web.configuration.userContentController removeScriptMessageHandlerForName:name
                                                                                    contentWorld:WKContentWorld.pageWorld];
         }

@@ -1,4 +1,5 @@
 //! On-disk project catalog and conditional document writes.
+mod deletion;
 mod documents;
 use crate::save_json;
 use cap_std::{ambient_authority, fs::Dir};
@@ -30,6 +31,8 @@ fn null_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
 #[derive(Serialize, Deserialize)]
 struct Catalog {
     root: PathBuf,
+    #[serde(default, rename = "fullAccess")]
+    full_access: bool,
     #[serde(default, deserialize_with = "null_default")]
     projects: Vec<Project>,
 }
@@ -130,6 +133,7 @@ fn load(data: &Path) -> R<Catalog> {
                 root: std::env::home_dir()
                     .ok_or(INVALID)?
                     .join("Documents/Vibe/Projects"),
+                full_access: false,
                 projects: vec![],
             };
             save_json(&path, &c)?;
@@ -410,17 +414,32 @@ pub fn add_turn(
         true,
     )
 }
+pub fn full_access(data: &Path) -> R<bool> {
+    with(data, |c| Ok(c.full_access), false)
+}
+
+fn settings(c: &Catalog) -> Value {
+    json!({"root":c.root, "fullAccess":c.full_access})
+}
+
 pub async fn handle(data: &Path, method: &str, parts: &[&str], body: &Value) -> Option<R<Value>> {
     let field = |s: &str| body[s].as_str().unwrap_or("");
     Some(match (method, parts) {
-        ("GET", ["settings"]) => with(data, |c| Ok(json!({"root":c.root})), false),
+        ("GET", ["settings"]) => with(data, |c| Ok(settings(c)), false),
         ("PUT", ["settings"]) => with(
             data,
             |c| {
-                let p = absolute(field("root"))?;
-                create_private_dir(&p, true)?;
-                c.root = real_dir(&p)?;
-                Ok(json!({"root":c.root}))
+                if let Some(value) = body.get("fullAccess") {
+                    c.full_access = value.as_bool().ok_or(INVALID)?;
+                }
+                if body.get("root").is_some() {
+                    let p = absolute(field("root"))?;
+                    create_private_dir(&p, true)?;
+                    c.root = real_dir(&p)?;
+                } else if body.get("fullAccess").is_none() {
+                    return Err(INVALID.into());
+                }
+                Ok(settings(c))
             },
             true,
         ),
@@ -430,6 +449,7 @@ pub async fn handle(data: &Path, method: &str, parts: &[&str], body: &Value) -> 
             false,
         ),
         ("POST", ["projects"]) => registration(data, field("name"), field("path"), None),
+        ("DELETE", ["projects", id]) => deletion::delete(data, id, body),
         ("POST", ["projects", id, "reconnect"]) => registration(data, "", field("path"), Some(id)),
         ("GET", ["projects", id, "chats"]) => project_path(data, id).and_then(|_| chats(data, id)),
         ("POST", ["projects", id, "chats"]) => with(

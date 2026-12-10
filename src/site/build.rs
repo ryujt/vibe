@@ -64,6 +64,36 @@ fn plan(data: &Path) -> Approval {
 fn unavailable(detail: &str) -> Value {
     json!({"ready":false,"detail":detail})
 }
+fn local_packages(root: &Dir, dir: &Path) -> R<Vec<Value>> {
+    let mut packages = Vec::new();
+    for (name, bytes) in snapshot_root(root, Inputs::Manifests)? {
+        let manifest: Value =
+            serde_json::from_slice(&bytes).map_err(|e| format!("{name} 형식 오류: {e}"))?;
+        let scripts = &manifest["scripts"];
+        let start = ["dev", "start"]
+            .into_iter()
+            .find(|key| scripts[key].is_string());
+        if start.is_none()
+            && manifest["dependencies"]["react"].is_null()
+            && manifest["devDependencies"]["react"].is_null()
+        {
+            continue;
+        }
+        let path = dir.join(&name);
+        let package = json!({
+            "directory": path.parent(),
+            "start": start.map(|s| format!("npm run {s}")),
+            "test": scripts["test"].is_string(),
+            "build": scripts["build"].is_string()
+        });
+        if name == "package.json" && start.is_some() {
+            // Prefer root scripts when a monorepo provides them.
+            return Ok(vec![package]);
+        }
+        packages.push(package);
+    }
+    Ok(packages)
+}
 async fn status(
     data: &Path,
     build: &Path,
@@ -255,6 +285,13 @@ pub(super) async fn handle(
     Some(
         async {
             let dir = crate::workspace::project_path(data, id)?;
+            let packages = local_packages(&crate::workspace::project_dir(data, id)?, &dir)?;
+            if !packages.is_empty() {
+                if action == "run" || action == "decision" {
+                    return Err("프로젝트의 로컬 실행 안내에서 npm 명령을 확인해 주세요.".into());
+                }
+                return Ok(json!({"ready":false,"detail":"Node.js 프로젝트 · 로컬 실행 안내","packages":packages}));
+            }
             let path = data.join("builds").join(id);
             let lock = JOBS
                 .lock()

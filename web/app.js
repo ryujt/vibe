@@ -39,6 +39,12 @@ async function render() {
       return await projects(agent, parts[1], current);
     }
     const base = projectPath(parts[1]);
+    if (parts[2] === "delete") {
+      const project = (await api("/projects")).find(item => item.id === parts[1]);
+      if (!current()) return;
+      if (!project) return replace("/projects");
+      return await projects(agent, "delete", current, project);
+    }
     const [allProjects, chatState] = await Promise.all([api("/projects"), api(base + "/chats").catch(error => {
       if (error.status === 409) return { inaccessible: true, error };
       throw error;

@@ -30,10 +30,25 @@ export async function setup(agents, current, lastWorkspace) {
     ? link(lastWorkspace ? "작업으로 돌아가기" : "프로젝트 목록", lastWorkspace || "/projects") : "";
   show("setup", "시작 설정", `<div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p></div>
   <div class="scene"><form class="card stack" id="root-form"><label class="field">프로젝트 저장 폴더<input required name="root" value="${esc(settings.root)}"></label><small>폴더를 선택하거나 경로를 입력하세요. 새 프로젝트부터 적용됩니다.</small><div class="row"><button type="button" data-picker>폴더 선택</button><button>저장</button>${feedback}</div></form>
+  <section class="card stack"><label class="item"><span><b>모든 권한으로 실행</b><small>켜면 다음 프로젝트 채팅부터 에이전트가 현재 사용자 권한으로 파일을 변경하고 설치·실행·테스트 명령을 직접 수행할 수 있어요.</small></span><input id="full-access" type="checkbox" ${settings.fullAccess ? "checked" : ""}></label><span id="access-status" role="status"></span></section>
   <form class="stack" id="agent-form">${group("설치된 에이전트", agents.filter(a => a.installed), '<div class="notice">설치된 에이전트를 찾지 못했어요. 로컬 CLI를 설치한 뒤 다시 확인하세요.</div>')}
   ${group("설치되지 않은 에이전트", missing, '<small>모두 설치되었어요.</small>')}
   <div class="row"><button type="button" id="rescan">다시 확인</button></div>
   <div class="notice row spread" id="skill-panel">${feedback}<button class="primary"></button></div></form></div>`, header);
+  const access = $("#full-access");
+  access.onchange = async () => {
+    access.disabled = true;
+    try {
+      const saved = await api("/settings", { method: "PUT", data: { fullAccess: access.checked } });
+      settings.fullAccess = saved.fullAccess;
+      if (current()) status($("#access-status"), "저장했어요.");
+    } catch (error) {
+      access.checked = settings.fullAccess;
+      if (current()) status($("#access-status"), error.message, true);
+    } finally {
+      access.disabled = false;
+    }
+  };
   const root = $("#root-form");
   bindPicker(root, "root");
   root.onsubmit = event => {
@@ -83,6 +98,38 @@ export async function setup(agents, current, lastWorkspace) {
 export async function projects(agent, scene, current, existing, reason) {
   const header = `<div class="row"><span class="mute">선택한 에이전트 · ${esc(agent.name)}</span>${link("설정", "/setup")}</div>`;
   const choices = link("새 프로젝트 만들기", "/projects/create", "button primary") + link("기존 폴더 연결", "/projects/connect");
+  if (scene === "delete") {
+    show("projects", "프로젝트 삭제", `<div class="intro"><h1>프로젝트 삭제</h1></div>
+    <form id="delete-project" class="card stack">
+      <div><h2>${esc(existing.name)}</h2><small>${esc(existing.path)}</small></div>
+      <p>프로젝트를 목록에서 제거하고 대화와 편집 기록을 삭제합니다. 폴더의 파일도 함께 삭제할까요?</p>
+      <label><input type="checkbox" name="deleteFiles"> 폴더와 안의 파일을 모두 영구 삭제</label>
+      <div class="row">${link("취소", "/projects")}<button class="danger">프로젝트만 삭제</button>${feedback}</div>
+    </form>`, header);
+    const form = $("#delete-project");
+    const files = form.elements.deleteFiles;
+    const button = form.querySelector("button");
+    const cancel = form.querySelector("a");
+    files.onchange = () => { button.textContent = files.checked ? "폴더까지 삭제" : "프로젝트만 삭제"; };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (button.disabled) return;
+      files.disabled = true;
+      cancel.hidden = true;
+      await action(button, form.querySelector(".feedback"), "삭제 중…", async () => {
+        const result = await api(projectPath(existing.id), { method: "DELETE", data: { deleteFiles: files.checked, path: existing.path } });
+        if (!current()) return;
+        if (result.remaining.length) {
+          show("projects", "프로젝트 삭제", `<section class="card stack"><h2>프로젝트를 목록에서 제거했어요</h2><p>다음 위치에 삭제하지 못한 파일이 남아 있어요.</p><ul>${result.remaining.map(path => `<li>${esc(path)}</li>`).join("")}</ul>${link("프로젝트 목록", "/projects")}</section>`);
+        } else {
+          location.replace("#/projects");
+        }
+      });
+      files.disabled = false;
+      cancel.hidden = false;
+    };
+    return;
+  }
   if (scene) {
     const create = scene === "create";
     const settings = await api("/settings");
@@ -114,7 +161,8 @@ export async function projects(agent, scene, current, existing, reason) {
   if (!current()) return;
   const rows = list.map((project, index) => {
     return `<div class="item project-row"><div class="row"><span class="disk" aria-hidden="true">▤</span><div>${link(project.name, projectPath(project.id), "project-name")}<small id="build-${index}">빌드 상태 확인 중…</small></div></div>
-    <button data-run="${index}" disabled aria-describedby="build-${index}" aria-label="${esc(project.name)} 실행">▷ 실행</button></div>`;
+    <div class="row project-actions"><button data-run="${index}" disabled aria-describedby="build-${index}" aria-label="${esc(project.name)} 실행">▷ 실행</button>
+    <a class="button" href="#${esc(projectPath(project.id))}/delete" aria-label="${esc(project.name)} 삭제">삭제</a></div></div>`;
   }).join("");
   show("projects", "내 프로젝트", `<div class="intro row spread"><div><h1>내 프로젝트</h1><p class="mute">이어서 만들 프로젝트를 선택하세요.</p></div>${list.length ? `<div class="row">${choices}</div>` : ""}</div>
   <div class="scene"><div class="feedback" role="status"></div>${list.length ? `<div class="list">${rows}</div>` : `<section class="card empty"><h2>첫 프로젝트를 시작하세요</h2><p class="mute">만들고 싶은 것에 이름을 붙이면 대화를 시작할 수 있어요.</p><div class="row center">${choices}</div></section>`}</div>`, header);
@@ -122,13 +170,17 @@ export async function projects(agent, scene, current, existing, reason) {
     const index = Number(button.dataset.run);
     const project = list[index];
     const message = $("#build-" + index);
+    let local = false;
     async function updateBuild() {
       const build = await api(projectPath(project.id) + "/build").catch(error => ({ detail: error.message, ready: false }));
       if (!current()) return;
-      message.textContent = build.detail || (build.ready ? "빌드 완료" : "빌드 전 · 대화에서 빌드하세요");
-      button.disabled = !build.ready;
+      message.textContent = build.detail || (build.ready ? "빌드 완료" : "빌드 전 · 실행 및 테스트에서 빌드하세요");
+      local = Boolean(build.packages);
+      button.textContent = local ? "실행 안내" : "▷ 실행";
+      button.disabled = !build.ready && !local;
     }
     button.onclick = async () => {
+      if (local) { location.hash = projectPath(project.id) + "/run"; return; }
       await action(button, $(".feedback"), "실행하는 중…", () => runProject(project, $(".feedback")));
       if (current()) await updateBuild();
     };

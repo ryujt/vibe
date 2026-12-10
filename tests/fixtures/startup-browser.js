@@ -10,6 +10,11 @@ if(scenario==="fresh"){
         !document.querySelector("#agent-form") || !inventoryRequested){
         throw new Error("first launch did not open agent setup and scan CLI availability");
     }
+    const access = document.querySelector("#full-access");
+    if (!access || access.checked) throw new Error("기본 권한 설정 오류");
+    access.click();
+    while (access.disabled && Date.now()<end) await new Promise(resolve=>setTimeout(resolve,40));
+    if (!(await (await fetch("/api/settings")).json()).fullAccess) throw new Error("권한 저장 실패");
     return "first launch opened setup and scanned CLI availability";
 }
 if (document.body.dataset.page!=="projects" || location.hash!=="#/projects" ||

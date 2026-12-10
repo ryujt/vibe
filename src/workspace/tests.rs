@@ -2,6 +2,69 @@ use super::*;
 use tempfile::tempdir;
 
 #[test]
+fn deletion_requires_an_explicit_choice_and_checks_the_registered_folder() {
+    let temp = tempdir().unwrap();
+    let data = temp.path().join("data");
+    let folder = temp.path().join("project");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("keep.txt"), "original").unwrap();
+    let project = registration(&data, "", folder.to_str().unwrap(), None).unwrap();
+    let id = project["id"].as_str().unwrap();
+    let remove = json!({"deleteFiles":true, "path":project["path"]});
+    for invalid in [
+        Value::Null,
+        json!({"deleteFiles":"false"}),
+        json!({"deleteFiles":true,"path":data}),
+    ] {
+        assert!(deletion::delete(&data, id, &invalid).is_err());
+        assert!(folder.join("keep.txt").exists());
+    }
+    let nested = folder.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let child = registration(&data, "", nested.to_str().unwrap(), None).unwrap();
+    assert!(deletion::delete(&data, id, &remove).is_err());
+    deletion::delete(
+        &data,
+        child["id"].as_str().unwrap(),
+        &json!({"deleteFiles":false}),
+    )
+    .unwrap();
+    let moved = temp.path().join("moved");
+    fs::rename(&folder, &moved).unwrap();
+    fs::create_dir(&folder).unwrap();
+    assert!(deletion::delete(&data, id, &remove).is_err());
+    fs::remove_dir(&folder).unwrap();
+    deletion::delete(&data, id, &json!({"deleteFiles":false})).unwrap();
+    assert!(load(&data).unwrap().projects.is_empty());
+    assert_eq!(fs::read(moved.join("keep.txt")).unwrap(), b"original");
+}
+
+#[cfg(unix)]
+#[test]
+fn deleting_files_removes_the_tree_and_preserves_symlink_targets() {
+    let temp = tempdir().unwrap();
+    let data = temp.path().join("data");
+    let folder = temp.path().join("project");
+    fs::create_dir_all(folder.join("nested")).unwrap();
+    fs::write(folder.join("nested/file"), "remove").unwrap();
+    std::os::unix::fs::symlink(&data, folder.join("external")).unwrap();
+    let project = registration(&data, "", folder.to_str().unwrap(), None).unwrap();
+    let id = project["id"].as_str().unwrap();
+    let choice = json!({"deleteFiles":true, "path":project["path"]});
+    // A failure staging app records must restore the original project folder.
+    fs::write(data.join("builds"), "invalid build directory").unwrap();
+    assert!(deletion::delete(&data, id, &choice).is_err());
+    assert_eq!(fs::read(folder.join("nested/file")).unwrap(), b"remove");
+    assert!(project_path(&data, id).is_ok());
+    fs::remove_file(data.join("builds")).unwrap();
+    let result = deletion::delete(&data, id, &choice).unwrap();
+    assert_eq!(result["remaining"], json!([]));
+    assert!(!folder.exists());
+    assert!(data.join("workspace.json").is_file());
+    assert!(load(&data).unwrap().projects.is_empty());
+}
+
+#[test]
 fn registration_turns_and_moved_directory() {
     let t = tempdir().unwrap();
     let data = t.path().join("data");

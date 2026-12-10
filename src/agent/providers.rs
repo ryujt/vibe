@@ -1,4 +1,5 @@
-use super::process::run;
+use super::process::{run, run_observed, OutputLine};
+use super::{preview, Update};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -228,75 +229,222 @@ fn gemini_profile(dir: &Path) -> Result<tempfile::TempDir, String> {
     Ok(home)
 }
 
-pub(super) async fn invoke(id: &str, dir: &Path, input: &str) -> Result<String, String> {
+pub(super) async fn invoke(
+    id: &str,
+    dir: &Path,
+    full_access: bool,
+    input: &str,
+    progress: impl Fn(Update<'_>),
+) -> Result<String, String> {
     let path = executable(id).ok_or("지원하는 CLI를 찾지 못했습니다")?;
-    let output = match id {
-        "codex" => {
-            let mut args = vec![
-                "exec",
-                "--ignore-user-config",
-                "--ignore-rules",
-                "--ephemeral",
-                "--sandbox",
-                "read-only",
-                "-c",
-                r#"approval_policy="never""#,
-                "-c",
-                r#"web_search="disabled""#,
-            ];
-            args.extend(restrictions());
-            args.extend(["--skip-git-repo-check", "--json", "-"]);
-            run(&path, &args, dir, input, None).await?
+    let public_text = std::sync::Mutex::new(String::new());
+    let mut rendered_bytes = 0;
+    let mut last_preview = String::new();
+    let mut flush = || {
+        let text = public_text.lock().unwrap();
+        if text.len() == rendered_bytes {
+            return;
         }
-        "claude" => {
-            run(
-                &path,
-                &[
+        rendered_bytes = text.len();
+        let Some(draft) = preview::draft(&text) else {
+            return;
+        };
+        if draft != last_preview {
+            progress(Update::Draft(&draft));
+            last_preview = draft;
+        }
+    };
+    let mut last_prepare_signal: Option<std::time::Instant> = None;
+    let observe = |line: &[u8]| {
+        let Ok(event) = serde_json::from_slice::<Value>(line) else {
+            return OutputLine::Keep;
+        };
+        let wire = &event["event"];
+        let preparing = id == "claude"
+            && event["type"] == "stream_event"
+            && ((wire["type"] == "content_block_start"
+                && matches!(
+                    wire["content_block"]["type"].as_str(),
+                    Some("thinking" | "redacted_thinking")
+                ))
+                || wire["delta"]["type"] == "thinking_delta");
+        let stage = match (id, event["type"].as_str()) {
+            ("claude", Some("system")) if event["subtype"] == "init" => {
+                Some("Claude Code 세션 시작 · 모델 응답 대기")
+            }
+            ("claude", Some("stream_event")) if wire["type"] == "message_start" => {
+                Some("Claude 응답 스트림 연결됨 · 첫 문장 대기")
+            }
+            _ if preparing
+                && last_prepare_signal.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) =>
+            {
+                last_prepare_signal = Some(std::time::Instant::now());
+                Some("Claude가 답변을 준비하는 중 · 공개 초안 대기")
+            }
+            ("claude", Some("stream_event")) if wire["content_block"]["type"] == "tool_use" => {
+                Some("Claude Code가 도구를 실행하는 중")
+            }
+            ("codex", Some("item.started")) if event["item"]["type"] == "command_execution" => {
+                Some("Codex가 명령을 실행하는 중")
+            }
+            ("gemini", Some("tool_use")) => Some("Gemini가 도구를 실행하는 중"),
+            ("codex", Some("turn.started")) => Some("Codex 응답 시작 · 공개 메시지 대기"),
+            ("gemini", Some("init")) => Some("Gemini 세션 시작 · 첫 문장 대기"),
+            _ => None,
+        };
+        if let Some(message) = stage {
+            progress(Update::Step(message));
+        }
+        let text = match (id, event["type"].as_str()) {
+            ("claude", Some("stream_event")) if event["event"]["delta"]["type"] == "text_delta" => {
+                event["event"]["delta"]["text"].as_str()
+            }
+            ("codex", Some("item.completed")) if event["item"]["type"] == "agent_message" => {
+                event["item"]["text"].as_str()
+            }
+            ("gemini", Some("message")) if event["role"] == "assistant" => {
+                event["content"].as_str()
+            }
+            _ => None,
+        };
+        if let Some(text) = text {
+            let mut buffer = public_text.lock().unwrap();
+            if buffer.len() + text.len() <= 8 << 20 {
+                buffer.push_str(text);
+            }
+        }
+        // Claude repeats its full answer in the terminal result. Discard wire
+        // deltas after updating the preview so large proposals fit the response limit.
+        if id == "claude"
+            && full_access
+            && event["type"] == "result"
+            && event["subtype"].is_string()
+        {
+            OutputLine::Final
+        } else if id != "claude"
+            || !event["result"].is_null()
+            || event["is_error"] == true
+            || !event["error"].is_null()
+        {
+            OutputLine::Keep
+        } else {
+            OutputLine::Skip
+        }
+    };
+    let run = async {
+        if full_access {
+            let args: &[&str] = match id {
+                "claude" => &[
                     "-p",
-                    "--safe-mode",
-                    "--tools",
-                    "",
-                    "--strict-mcp-config",
-                    "--mcp-config",
-                    r#"{"mcpServers":{}}"#,
+                    "--dangerously-skip-permissions",
                     "--no-session-persistence",
+                    "--verbose",
+                    "--include-partial-messages",
                     "--output-format",
-                    "json",
+                    "stream-json",
                 ],
-                dir,
-                input,
-                None,
-            )
-            .await?
-        }
-        "gemini" => {
-            let home = gemini_profile(dir)?;
-            let policy = home.path().join("policy.toml");
-            let policy = policy.to_str().ok_or("정책 경로를 읽을 수 없습니다")?;
-            run(
-                &path,
-                &[
+                "codex" => &[
+                    "exec",
+                    "--dangerously-bypass-approvals-and-sandbox",
+                    "--ephemeral",
+                    "--skip-git-repo-check",
+                    "--json",
+                    "-",
+                ],
+                "gemini" => &[
                     "--approval-mode",
-                    "plan",
-                    "--admin-policy",
-                    policy,
-                    "--allowed-mcp-server-names",
-                    "vibe-no-servers",
-                    "--extensions",
-                    "vibe-no-extensions",
+                    "yolo",
                     "--output-format",
-                    "json",
+                    "stream-json",
                     "-p",
                     "Read the request supplied on standard input.",
                 ],
-                dir,
-                input,
-                Some(home.path()),
-            )
-            .await?
+                _ => return Err("지원하지 않는 CLI입니다".into()),
+            };
+            return run_observed(&path, args, dir, input, None, observe).await;
         }
-        _ => return Err("지원하지 않는 CLI입니다".into()),
+        match id {
+            "codex" => {
+                let mut args = vec![
+                    "exec",
+                    "--ignore-user-config",
+                    "--ignore-rules",
+                    "--ephemeral",
+                    "--sandbox",
+                    "read-only",
+                    "-c",
+                    r#"approval_policy="never""#,
+                    "-c",
+                    r#"web_search="disabled""#,
+                ];
+                args.extend(restrictions());
+                args.extend(["--skip-git-repo-check", "--json", "-"]);
+                run_observed(&path, &args, dir, input, None, observe).await
+            }
+            "claude" => {
+                run_observed(
+                    &path,
+                    &[
+                        "-p",
+                        "--safe-mode",
+                        "--tools",
+                        "",
+                        "--strict-mcp-config",
+                        "--mcp-config",
+                        r#"{"mcpServers":{}}"#,
+                        "--no-session-persistence",
+                        "--verbose",
+                        "--include-partial-messages",
+                        "--output-format",
+                        "stream-json",
+                    ],
+                    dir,
+                    input,
+                    None,
+                    observe,
+                )
+                .await
+            }
+            "gemini" => {
+                let home = gemini_profile(dir)?;
+                let policy = home.path().join("policy.toml");
+                let policy = policy.to_str().ok_or("정책 경로를 읽을 수 없습니다")?;
+                run_observed(
+                    &path,
+                    &[
+                        "--approval-mode",
+                        "plan",
+                        "--admin-policy",
+                        policy,
+                        "--allowed-mcp-server-names",
+                        "vibe-no-servers",
+                        "--extensions",
+                        "vibe-no-extensions",
+                        "--output-format",
+                        "stream-json",
+                        "-p",
+                        "Read the request supplied on standard input.",
+                    ],
+                    dir,
+                    input,
+                    Some(home.path()),
+                    observe,
+                )
+                .await
+            }
+            _ => Err("지원하지 않는 CLI입니다".into()),
+        }
     };
+    tokio::pin!(run);
+    let mut ticks = tokio::time::interval(Duration::from_millis(750));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let output = loop {
+        tokio::select! {
+            result = &mut run => break result?,
+            _ = ticks.tick() => flush(),
+        }
+    };
+    flush();
     answer(id, &output)
 }
 
@@ -319,14 +467,35 @@ pub(super) fn answer(id: &str, output: &str) -> Result<String, String> {
         if !complete {
             return Err("Codex 응답이 중단되었습니다".into());
         }
+    } else if id == "gemini" {
+        let mut complete = false;
+        for line in output.trim().lines() {
+            let event: Value =
+                serde_json::from_str(line).map_err(|_| "Gemini 사건을 읽을 수 없습니다")?;
+            match event["type"].as_str() {
+                Some("message") if event["role"] == "assistant" => {
+                    text.push_str(event["content"].as_str().unwrap_or(""));
+                }
+                Some("result") => complete = event["status"] == "success",
+                _ => (),
+            }
+        }
+        if !complete {
+            return Err("Gemini 요청이 실패했거나 중단되었습니다".into());
+        }
     } else {
+        let output = output.trim_end().lines().last().unwrap_or("");
         let result: Value =
             serde_json::from_str(output).map_err(|_| "CLI가 정상 응답을 반환하지 않았습니다")?;
-        if result["is_error"] == true || !result["error"].is_null() {
+        if result["is_error"] == true
+            || !result["error"].is_null()
+            || result["subtype"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("error"))
+        {
             return Err("CLI가 정상 응답을 반환하지 않았습니다".into());
         }
-        let key = if id == "claude" { "result" } else { "response" };
-        text = result[key].as_str().unwrap_or_default().into();
+        text = result["result"].as_str().unwrap_or_default().into();
     }
     if text.trim().is_empty() {
         return Err("CLI 응답이 비어 있습니다".into());

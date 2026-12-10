@@ -116,7 +116,9 @@ async fn unknown_routes_and_invalid_requests() {
     .await
     .unwrap()
     .is_err());
-    assert!(ask(tmp.path(), "hello", &BTreeMap::new()).await.is_err());
+    assert!(ask(tmp.path(), None, "hello", &BTreeMap::new(), |_| {})
+        .await
+        .is_err());
 }
 
 #[cfg(unix)]
@@ -154,12 +156,63 @@ async fn isolated_cli_client() {
     );
     let reply = ask(
         data.path(),
+        None,
         "Synthetic local transport marker 7824",
         &BTreeMap::new(),
+        |_| {},
     )
     .await
     .unwrap();
     assert_eq!(reply, "fixture reply");
+    if id == "claude" {
+        let project = tempfile::tempdir().unwrap();
+        fs::write(
+            project.path().join("package.json"),
+            r#"{"scripts":{"test":"node check.cjs"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            project.path().join("check.cjs"),
+            "require('node:fs').writeFileSync('verified', 'ok'); console.log('VIBE_TEST_PASSED');",
+        )
+        .unwrap();
+        let result = ask(
+            data.path(),
+            Some(project.path()),
+            "Direct project execution fixture",
+            &BTreeMap::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, "npm test passed");
+        assert_eq!(fs::read(project.path().join("verified")).unwrap(), b"ok");
+        fs::write(
+            project.path().join("background.sh"),
+            "for i in $(seq 1 100); do if test -f release; then echo ok > survived; exit 0; fi; sleep 0.1; done\n",
+        ).unwrap();
+        let sections = BTreeMap::new();
+        let call = ask(
+            data.path(),
+            Some(project.path()),
+            "Direct project execution fixture: background completion fixture",
+            &sections,
+            |_| {},
+        );
+        let result = tokio::time::timeout(std::time::Duration::from_secs(6), call)
+            .await
+            .expect("returned result while background command was running")
+            .unwrap();
+        assert_eq!(result, "background started");
+        fs::write(project.path().join("release"), "").unwrap();
+        for _ in 0..50 {
+            if project.path().join("survived").exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(fs::read(project.path().join("survived")).unwrap(), b"ok\n");
+    }
 }
 
 #[cfg(unix)]

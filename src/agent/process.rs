@@ -1,6 +1,6 @@
 use std::{io, path::Path, process::Stdio};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
 };
 
@@ -22,12 +22,30 @@ impl Drop for Group {
     }
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) enum OutputLine {
+    Skip,
+    Keep,
+    Final,
+}
+
 pub(super) async fn run(
     path: &Path,
     args: &[&str],
     dir: &Path,
     input: &str,
     gemini_home: Option<&Path>,
+) -> Result<String, String> {
+    run_observed(path, args, dir, input, gemini_home, |_| OutputLine::Keep).await
+}
+
+pub(super) async fn run_observed(
+    path: &Path,
+    args: &[&str],
+    dir: &Path,
+    input: &str,
+    gemini_home: Option<&Path>,
+    mut observe: impl FnMut(&[u8]) -> OutputLine,
 ) -> Result<String, String> {
     let mut cmd = Command::new(path);
     cmd.args(args)
@@ -40,19 +58,41 @@ pub(super) async fn run(
     cmd.process_group(0);
     if let Some(home) = gemini_home {
         cmd.env("GEMINI_CLI_HOME", home);
+        // The provider runs in a fresh Vibe-owned temporary directory under
+        // the generated deny-all tools policy, including in headless mode.
+        cmd.env("GEMINI_CLI_TRUST_WORKSPACE", "true");
     }
     let mut child = cmd.spawn().map_err(|e| format!("CLI 실행 실패 ({e})"))?;
     let mut group = Group(child.id());
-    let stdout = child.stdout.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut stdin = child.stdin.take().unwrap();
-    const LIMIT: u64 = 8 << 20;
+    const LIMIT: usize = 8 << 20;
     let read = async {
-        let mut buf = Vec::new();
-        stdout.take(LIMIT + 1).read_to_end(&mut buf).await?;
-        if buf.len() as u64 > LIMIT {
-            return Err(io::Error::other("CLI 응답 크기 한도를 초과했습니다"));
+        let mut output = Vec::new();
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let count = (&mut stdout)
+                .take(LIMIT as u64 + 1)
+                .read_until(b'\n', &mut line)
+                .await?;
+            if count == 0 {
+                return Ok::<_, io::Error>((output, false));
+            }
+            if count > LIMIT {
+                return Err(io::Error::other("CLI 응답 한 줄이 8 MiB를 초과했습니다"));
+            }
+            let action = observe(&line);
+            if action != OutputLine::Skip {
+                if output.len() + count > LIMIT {
+                    return Err(io::Error::other("CLI 응답 크기 한도를 초과했습니다"));
+                }
+                output.extend_from_slice(&line);
+                if action == OutputLine::Final {
+                    return Ok((output, true));
+                }
+            }
         }
-        Ok::<_, io::Error>(buf)
     };
     let write = async move {
         let result = stdin.write_all(input.as_bytes()).await;
@@ -62,7 +102,14 @@ pub(super) async fn run(
             result => result,
         }
     };
-    let (out, ()) = tokio::try_join!(read, write).map_err(|e| e.to_string())?;
+    let ((out, final_received), ()) = tokio::try_join!(read, write).map_err(|e| e.to_string())?;
+    if final_received {
+        // Claude can stay alive to monitor a background server after delivering its
+        // final result. End only the CLI session, leaving the launched server alive.
+        group.0 = None;
+        child.kill().await.map_err(|e| e.to_string())?;
+        return String::from_utf8(out).map_err(|_| "CLI 출력 인코딩을 읽을 수 없습니다".into());
+    }
     let status = child.wait().await.map_err(|e| e.to_string())?;
     // Cancellation before wait completes drops the guard and terminates the tree.
     group.0 = None;

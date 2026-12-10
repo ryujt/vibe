@@ -313,7 +313,7 @@ textarea {
 :is([data-page="chat"], [data-page="document"]) .side {
   overflow-wrap: anywhere;
 }
-.reading > header {
+:is(.reading, .document-content) > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -355,6 +355,10 @@ textarea {
   border-radius: 15px;
   background: white;
 }
+.composer.file-hover {
+  outline: 2px solid #167d6f;
+  outline-offset: -2px;
+}
 .composer textarea {
   border: 0;
   resize: vertical;
@@ -364,22 +368,22 @@ textarea {
 .composer .row {
   justify-content: flex-end;
 }
-[data-page="chat"] .workspace {
+:is([data-page="chat"], [data-page="document"]) .workspace {
   height: 100dvh;
 }
-[data-page="chat"] .reading {
+:is([data-page="chat"], [data-page="document"]) .reading {
   flex: 1;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr) auto;
 }
-.chat-history {
+.chat-history, .document-content {
   display: grid;
   align-content: start;
   gap: 16px;
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
-[data-page="chat"] .composer {
+:is([data-page="chat"], [data-page="document"]) .composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
@@ -388,7 +392,7 @@ textarea {
   padding: 0;
   background: transparent;
 }
-[data-page="chat"] .composer textarea {
+:is([data-page="chat"], [data-page="document"]) .composer textarea {
   field-sizing: content;
   resize: none;
   max-height: 40dvh;
@@ -439,7 +443,7 @@ textarea {
   .paper {
     padding: 17px;
   }
-  .reading > header {
+  :is(.reading, .document-content) > header {
     flex-wrap: wrap;
   }
   .bar {
@@ -468,7 +472,9 @@ textarea {
 .project-name:hover { text-decoration: underline; }
 .project-row > div, .project-row .row > div { min-width: 0; }
 .project-row, .top, .notice, .paper { overflow-wrap: anywhere; }
-.project-row > button { flex-shrink: 0; }
+.project-actions { flex-shrink: 0; }
+#delete-project { overflow-wrap: anywhere; }
+button.danger:enabled { background: #923826; color: white; border-color: #923826; }
 .item:has(input:checked) { background: #eef4e9; }
 .item:has(input:enabled) { cursor: pointer; }
 .brand { color: #174e48; }
@@ -477,10 +483,16 @@ textarea {
 .plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .paper pre { overflow-x: auto; padding: 12px; background: #f4f6f1; }
 .paper p + p, .paper p + ul, .paper ul + p { margin-top: 10px; }
-[data-page="document"] .reading { align-content: start; }
-[data-page="chat"] .composer textarea { max-height: 40dvh; min-height: 40px; }
+.progress-panel { overflow-wrap: anywhere; }
+.progress-panel ol { margin: 8px 0; padding-inline-start: 24px; }
+.progress-panel li:last-child { font-weight: 600; }
+#live-draft { margin: 12px 0; }
+#live-draft pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; max-height: 12em; padding: 12px; margin: 4px 0; background: #fff; border-radius: 8px; }
+#progress-silence:not(:empty) { display: block; margin: 8px 0; }
+:is([data-page="chat"], [data-page="document"]) .composer textarea { max-height: 40dvh; min-height: 40px; }
 .side { max-height: 100dvh; overflow-y: auto; position: sticky; top: 0; }
 .side .button { width: 100%; }
+[data-page="run"] .reading { align-content: start; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .shell.open .side { position: static; max-height: 65dvh; }
   .shell.open .workspace { height: auto; min-height: 65dvh; }

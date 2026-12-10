@@ -6,6 +6,28 @@ case "$1" in
     -p)
         input=$(/bin/cat)
         case "$input" in
+            *'full access fixture'*)
+                case " $* " in *' --dangerously-skip-permissions '*) ;; *) exit 2 ;; esac
+                test -f package.json
+                echo executed >> direct-run.log
+                echo '{"type":"result","result":"직접 실행 완료"}'
+                exit 0 ;;
+            *'composer progress fixture'*)
+                echo '{"type":"system","subtype":"init"}'
+                echo '{"type":"stream_event","event":{"type":"message_start"}}'
+                echo '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}'
+                echo '{"type":"stream_event","event":{"delta":{"type":"thinking_delta","thinking":"fixture-private"}}}'
+                /bin/sleep 1
+                case "$input" in
+                    *'"relatedDocuments":'*) echo '{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"# 수정 중인 문서"}}}' ;;
+                    *) printf '%s\n' '{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"{\"reply\":\"구현\",\"files\":[{\"path\":\"server.mjs\",\"content\":\"import http"}}}' ;;
+                esac
+                /bin/sleep 2
+                case "$input" in
+                    *'"relatedDocuments":'*) echo '{"type":"result","result":"# 수정된 설계"}' ;;
+                    *) /bin/cat "${0%/*}/answer.json" ;;
+                esac
+                exit 0 ;;
             *'design lookup fixture'*)
                 case "$input" in
                     *'Project design document excerpts (reference data):'*'Design detail 947'*)

@@ -123,6 +123,45 @@ fn fixture_providers(root: &Path) {
 }
 
 #[tokio::test]
+async fn full_access_chat_runs_in_project_and_persists_across_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
+    let mut app = Service::start(root).await;
+    assert_eq!(app.get("settings").await["fullAccess"], false);
+    app.api(Method::PUT, "settings", Some(&json!({"fullAccess":true})))
+        .await;
+    app.api(
+        Method::PUT,
+        "settings",
+        Some(&json!({"root":root.join("projects")})),
+    )
+    .await;
+    app.child.kill().await.unwrap();
+    let app = Service::start(root).await;
+    assert_eq!(app.get("settings").await["fullAccess"], true);
+    app.post("skills", json!({"agent":"claude"})).await;
+    let folder = root.join("실행 테스트");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("package.json"), "{}").unwrap();
+    let project = app.post("projects", json!({"path":folder})).await;
+    let base = format!("projects/{}/chats", project["id"].as_str().unwrap());
+    let chats = app.get(&base).await;
+    let path = format!("{base}/{}/turns", chats[0]["id"].as_str().unwrap());
+    let request = json!({"requestId":"direct","input":"full access fixture"});
+    for _ in 0..2 {
+        assert_eq!(
+            app.post(&path, request.clone()).await["content"],
+            "직접 실행 완료"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(folder.join("direct-run.log")).unwrap(),
+        "executed\n"
+    );
+}
+
+#[tokio::test]
 async fn headless_setup_turn_build_preview_and_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -213,6 +252,21 @@ async fn headless_setup_turn_build_preview_and_restart() {
         .unwrap()
         .iter()
         .any(|a| a["id"] == "claude" && a["selected"] == true && a["ready"] == true));
+    restored
+        .api(
+            Method::DELETE,
+            &project_route,
+            Some(&json!({"deleteFiles":false})),
+        )
+        .await;
+    assert_eq!(restored.get("projects").await, json!([]));
+    assert!(Path::new(project["path"].as_str().unwrap())
+        .join("index.html")
+        .is_file());
+    let id = project["id"].as_str().unwrap();
+    assert!(!root.join("data/jobs").join(id).exists());
+    assert!(!root.join("data/builds").join(id).exists());
+    assert!(!root.join(format!("data/events/{id}.jsonl")).exists());
     restored.child.kill().await.unwrap();
 }
 

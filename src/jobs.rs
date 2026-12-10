@@ -1,4 +1,4 @@
-use crate::{save_json, server::App, workspace, Result};
+use crate::{agent::Update, save_json, server::App, workspace, Result};
 use axum::response::{
     sse::{Event, KeepAlive, Sse},
     IntoResponse, Response,
@@ -48,6 +48,9 @@ fn events_after(data: &Path, id: &str, seq: u64) -> Result<Vec<Value>> {
     Ok(rows)
 }
 impl Jobs {
+    pub fn close_events(&self, id: &str) {
+        self.events.lock().unwrap().remove(id);
+    }
     fn sender(&self, data: &Path, id: &str) -> tokio::sync::watch::Receiver<u64> {
         let mut streams = self.events.lock().unwrap();
         streams
@@ -64,11 +67,48 @@ impl Jobs {
             .subscribe()
     }
     pub fn publish(&self, data: &Path, id: &str, kind: &str, job: &str) {
+        self.event(data, id, kind, job, "");
+    }
+    pub fn report(&self, data: &Path, id: &str, chat: Option<&str>, key: &str, update: Update<'_>) {
+        let (kind, message) = match update {
+            Update::Step(message) => ("progress", message),
+            Update::Draft(text) => ("draft", text),
+        };
+        if let Some(chat) = chat {
+            let file = path(data, id, chat, key);
+            let record = || -> Result<()> {
+                let mut job: Value =
+                    serde_json::from_reader(fs::File::open(&file).map_err(workspace::err)?)
+                        .map_err(workspace::err)?;
+                match update {
+                    Update::Step(step) => job["progress"]
+                        .as_array_mut()
+                        .ok_or("작업 기록 형식 오류")?
+                        .push(json!(step)),
+                    Update::Draft(text) => job["draft"] = json!(text),
+                }
+                job["progressAt"] = json!(Utc::now());
+                save_json(&file, &job)
+            };
+            if let Err(e) = record() {
+                eprintln!("Vibe: 진행 기록 저장 실패: {e}");
+            }
+        }
+        // Chat readers fetch the latest draft from the job. Keep the project
+        // event journal from retaining another copy of every chat snapshot.
+        let event_message = if chat.is_some() && matches!(update, Update::Draft(_)) {
+            ""
+        } else {
+            message
+        };
+        self.event(data, id, kind, key, event_message);
+    }
+    fn event(&self, data: &Path, id: &str, kind: &str, job: &str, message: &str) {
         let _ = self.sender(data, id);
         let mut streams = self.events.lock().unwrap();
         let (seq, tx) = streams.get_mut(id).unwrap();
         let file = event_path(data, id);
-        let event = json!({"seq":*seq+1,"type":kind,"job":job,"time":Utc::now()});
+        let event = json!({"seq":*seq+1,"type":kind,"job":job,"time":Utc::now(),"message":message});
         let persist = || -> std::io::Result<()> {
             fs::create_dir_all(file.parent().unwrap())?;
             let mut f = fs::OpenOptions::new()
@@ -107,7 +147,7 @@ impl Jobs {
         }
         save_json(
             &file,
-            &json!({"id":key,"input":input,"chat":chat,"status":"running","updated":Utc::now()}),
+            &json!({"id":key,"input":input,"chat":chat,"status":"running","progress":[],"started":Utc::now(),"updated":Utc::now()}),
         )?;
         let cancel = CancellationToken::new();
         active.insert((id.into(), chat.into(), key.into()), cancel.clone());
