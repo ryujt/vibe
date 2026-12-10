@@ -36,6 +36,9 @@ fn extension(n: &str) -> &str {
 fn excluded(n: &str) -> bool {
     n.starts_with('.') || matches!(n, "node_modules" | "docs" | "dist" | "vendor")
 }
+fn project_script(path: &str) -> bool {
+    matches!(path, "run.sh" | "stop.sh")
+}
 pub fn editable(n: &str) -> bool {
     let (parents, file) = n.rsplit_once('/').map_or((None, n), |(p, f)| (Some(p), f));
     n.len() <= 240
@@ -43,7 +46,7 @@ pub fn editable(n: &str) -> bool {
         && !n.chars().any(char::is_control)
         && !matches!(file, "package-lock.json" | "npm-shrinkwrap.json")
         && parents.is_none_or(|p| p.split('/').all(|s| !s.is_empty() && !excluded(s)))
-        && (n == "run.sh"
+        && (project_script(n)
             || matches!(file, ".gitignore" | ".env.example" | "README.md")
             || (!excluded(file)
                 && matches!(
@@ -227,7 +230,7 @@ fn source_file(root: &Dir, path: &str) -> R<Option<Vec<u8>>> {
 }
 fn launcher_mode(root: &Dir, path: &str) -> R<Option<u32>> {
     #[cfg(unix)]
-    if path == "run.sh" {
+    if project_script(path) {
         use cap_std::fs::PermissionsExt;
         return match root.symlink_metadata(path) {
             Ok(meta) if meta.is_file() => Ok(Some(meta.permissions().mode() & 0o777)),
@@ -253,7 +256,7 @@ fn put(root: &Dir, path: &str, b: &[u8], absent: bool, mode: u32) -> R<()> {
     let result = (|| {
         f.write_all(b).map_err(err)?;
         #[cfg(unix)]
-        if path == "run.sh" {
+        if project_script(path) {
             use cap_std::fs::{Permissions, PermissionsExt};
             f.set_permissions(Permissions::from_mode(mode))
                 .map_err(err)?;

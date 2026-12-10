@@ -211,5 +211,16 @@ async fn fresh_opens_setup_and_configured_projects_open_with_a_missing_cli_or_ol
         json!({"scenario":"outdated skill bundle","hasProject":true}),
     )
     .await;
+    app.get("agents").await;
+    let installed = generation(root);
+    webkit::run(
+        root,
+        &reader,
+        "startup-browser.js",
+        json!({"scenario":"manual skill reinstall","hasProject":true}),
+    )
+    .await;
+    assert_ne!(installed, generation(root));
+    assert!(!installed.exists());
     app.child.kill().await.unwrap();
 }

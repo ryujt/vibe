@@ -16,6 +16,7 @@ pub(super) enum BundleAction {
     Use,
     Select,
     Install,
+    Reinstall,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -68,40 +69,38 @@ impl Receipt {
         id: &str,
         action: BundleAction,
     ) -> Result<Bundle, String> {
-        let (bundle, staged) = match self.load(base, id) {
-            Ok(bundle) => (bundle, None),
-            Err(_) if action == BundleAction::Install || self.configured(id) => {
-                let (dir, bundle) = stage(base)?;
-                (bundle, Some(dir))
-            }
-            Err(e) => return Err(e),
-        };
-        if staged.is_none() && (action == BundleAction::Use || self.selected == id) {
-            return Ok(bundle);
+        if action != BundleAction::Install && !self.configured(id) {
+            return Err("스킬을 설치해 주세요".into());
         }
+        let selects_agent = matches!(action, BundleAction::Install | BundleAction::Select);
         let mut updated = self.clone();
-        let mut previous = None;
-        if let Some(dir) = &staged {
-            let name = dir
-                .path()
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
-            previous = updated.bundles.insert(id.into(), name);
-        }
-        if action != BundleAction::Use {
+        if selects_agent {
             updated.selected = id.into();
         }
+        if action != BundleAction::Reinstall {
+            if let Ok(bundle) = self.load(base, id) {
+                if updated.selected != self.selected {
+                    updated.write(base)?;
+                    *self = updated;
+                }
+                return Ok(bundle);
+            }
+        }
+        let (dir, bundle) = stage(base)?;
+        let name = dir
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let previous = updated.bundles.insert(id.into(), name);
         updated.write(base)?;
         *self = updated;
-        if let Some(dir) = staged {
-            let _ = dir.keep();
-            if let Some(old) =
-                previous.filter(|n| valid_generation(n) && !self.bundles.values().any(|v| v == n))
-            {
-                let _ = fs::remove_dir_all(base.join(old));
-            }
+        let _ = dir.keep();
+        if let Some(old) =
+            previous.filter(|n| valid_generation(n) && !self.bundles.values().any(|v| v == n))
+        {
+            let _ = fs::remove_dir_all(base.join(old));
         }
         Ok(bundle)
     }

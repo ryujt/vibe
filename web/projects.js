@@ -34,7 +34,7 @@ export async function setup(agents, current, lastWorkspace) {
   <form class="stack" id="agent-form">${group("설치된 에이전트", agents.filter(a => a.installed), '<div class="notice">설치된 에이전트를 찾지 못했어요. 로컬 CLI를 설치한 뒤 다시 확인하세요.</div>')}
   ${group("설치되지 않은 에이전트", missing, '<small>모두 설치되었어요.</small>')}
   <div class="row"><button type="button" id="rescan">다시 확인</button></div>
-  <div class="notice row spread" id="skill-panel">${feedback}<button class="primary"></button></div></form></div>`, header);
+  <div class="notice row spread" id="skill-panel">${feedback}<div class="row"><button class="primary" type="submit"></button><button id="reinstall-skills" type="submit" hidden>스킬 업데이트·재설치</button></div></div></form></div>`, header);
   const access = $("#full-access");
   access.onchange = async () => {
     access.disabled = true;
@@ -60,12 +60,14 @@ export async function setup(agents, current, lastWorkspace) {
     });
   };
   const form = $("#agent-form");
-  const button = form.querySelector("#skill-panel button");
+  const button = form.querySelector("#skill-panel .primary");
+  const reinstall = form.querySelector("#reinstall-skills");
   const message = form.querySelector(".feedback");
   const chosen = () => agents.find(a => a.id === form.elements.agent.value);
   function update() {
     const agent = chosen();
     button.disabled = !agent;
+    reinstall.hidden = !agent?.ready;
     button.textContent = agent?.ready ? "프로젝트 보기" : "스킬 설치";
     status(message, agent?.ready ? agent.name + "에 스킬 2개가 설치되었습니다." : agent ? "스킬 미설치 · project-guides와 vibe-workflow를 설치하세요." : "사용할 에이전트를 선택하면 스킬 설치 상태를 확인할 수 있어요.");
   }
@@ -76,22 +78,25 @@ export async function setup(agents, current, lastWorkspace) {
     event.preventDefault();
     const agent = chosen();
     if (!agent || button.disabled) return;
-    const radios = Array.from(form.querySelectorAll("input:enabled"));
-    radios.forEach(radio => { radio.disabled = true; });
-    await action(button, message, agent.ready ? "연결 중…" : agent.name + "에 스킬을 설치하는 중…", async () => {
-      if (agent.ready) {
+    const replacing = event.submitter === reinstall;
+    const controls = Array.from(form.querySelectorAll("input:enabled, button:enabled"));
+    controls.forEach(control => { control.disabled = true; });
+    const waiting = replacing ? "최신 동봉 스킬을 다시 설치하는 중…" : agent.ready ? "연결 중…" : agent.name + "에 스킬을 설치하는 중…";
+    await action(button, message, waiting, async () => {
+      if (agent.ready && !replacing) {
         await post("/agents/select", { agent: agent.id });
         if (current()) location.hash = "/projects";
       } else {
-        const verified = await post("/skills", { agent: agent.id });
+        const verified = await post(replacing ? "/skills/reinstall" : "/skills", { agent: agent.id });
         if (!verified?.ready) throw new Error("스킬 설치를 확인하지 못했어요. 다시 시도해 주세요.");
         Object.assign(agent, verified);
         const radio = form.querySelector("input:checked");
         if (radio && verified.reason) radio.closest("label").querySelector("small").textContent = verified.reason;
         update();
+        if (replacing) status(message, agent.name + "에 최신 동봉 스킬 2개를 다시 설치했어요.");
       }
     });
-    radios.forEach(radio => { radio.disabled = false; });
+    controls.forEach(control => { control.disabled = false; });
   };
 }
 

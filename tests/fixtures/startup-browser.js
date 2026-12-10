@@ -28,4 +28,19 @@ if (hasProject && ![...document.querySelectorAll(".project-name")].some(el=>el.t
     throw new Error(scenario+" did not restore the project list");
 }
 if(inventoryRequested) throw new Error(scenario+" probed the CLI inventory while opening projects");
+if (scenario === "manual skill reinstall") {
+    document.querySelector("a[href='#/setup']").click();
+    const button = () => document.querySelector("#reinstall-skills:not([hidden])");
+    while (!button() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 40));
+    if (!button()) throw new Error("재설치 버튼 누락");
+    button().click();
+    const message = document.querySelector("#skill-panel .feedback");
+    while (!message.textContent.includes("다시 설치했어요") && Date.now() < end) {
+        await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    if (!message.textContent.includes("다시 설치했어요") || location.hash !== "#/setup") {
+        throw new Error("스킬 재설치 실패 · " + message.textContent);
+    }
+    return "설정에서 동봉 스킬 재설치 확인";
+}
 return scenario+" opened the projects screen without a CLI scan";

@@ -65,6 +65,30 @@ fn receipt_migration_integrity_and_repair() {
 }
 
 #[test]
+fn manual_reinstall_replaces_current_skills_and_preserves_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    let mut receipt = Receipt::default();
+    receipt
+        .prepare(base, "claude", BundleAction::Install)
+        .unwrap();
+    receipt
+        .prepare(base, "codex", BundleAction::Install)
+        .unwrap();
+    let codex = receipt.bundles["codex"].clone();
+    let previous = receipt.bundles["claude"].clone();
+    receipt
+        .prepare(base, "claude", BundleAction::Reinstall)
+        .unwrap();
+    let saved = Receipt::read(base).unwrap();
+    assert_eq!(saved.selected, "codex");
+    assert_eq!(saved.bundles["codex"], codex);
+    assert_ne!(saved.bundles["claude"], previous);
+    assert!(!base.join(previous).exists());
+    saved.load(base, "claude").unwrap();
+}
+
+#[test]
 fn adapter_failure_and_incomplete_output() {
     assert!(providers::answer("claude", r#"{"result":"incomplete","is_error":true}"#).is_err());
     assert!(providers::answer("gemini", r#"{"response":"partial","error":{"code":400}}"#).is_err());

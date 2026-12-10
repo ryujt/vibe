@@ -46,6 +46,7 @@ pub async fn handle(
     let action = match (method, parts) {
         ("GET", ["agents"]) => None,
         ("POST", ["skills"]) => Some(BundleAction::Install),
+        ("POST", ["skills", "reinstall"]) => Some(BundleAction::Reinstall),
         ("POST", ["agents", "select"]) => Some(BundleAction::Select),
         _ => return None,
     };
@@ -69,8 +70,9 @@ async fn agent_request(
             return Err(agent.reason);
         }
         let _lock = RECEIPTS.lock().map_err(|_| "에이전트 설정 잠금 오류")?;
-        Receipt::read(&base)?.prepare(&base, id, action)?;
-        agent.selected = true;
+        let mut receipt = Receipt::read(&base)?;
+        receipt.prepare(&base, id, action)?;
+        agent.selected = receipt.selected == id;
         agent.use_bundle();
         return serde_json::to_value(agent).map_err(|e| e.to_string());
     }
