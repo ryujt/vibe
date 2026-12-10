@@ -43,7 +43,8 @@ pub fn editable(n: &str) -> bool {
         && !n.chars().any(char::is_control)
         && !matches!(file, "package-lock.json" | "npm-shrinkwrap.json")
         && parents.is_none_or(|p| p.split('/').all(|s| !s.is_empty() && !excluded(s)))
-        && (matches!(file, ".gitignore" | ".env.example" | "README.md")
+        && (n == "run.sh"
+            || matches!(file, ".gitignore" | ".env.example" | "README.md")
             || (!excluded(file)
                 && matches!(
                     extension(file),
@@ -165,6 +166,8 @@ struct Entry {
     before: Option<String>,
     after: String,
     existed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before_mode: Option<u32>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -222,7 +225,21 @@ fn source_file(root: &Dir, path: &str) -> R<Option<Vec<u8>>> {
         _ => Err(format!("파일 위치를 확인해 주세요: {path}")),
     }
 }
-fn put(root: &Dir, path: &str, b: &[u8], absent: bool) -> R<()> {
+fn launcher_mode(root: &Dir, path: &str) -> R<Option<u32>> {
+    #[cfg(unix)]
+    if path == "run.sh" {
+        use cap_std::fs::PermissionsExt;
+        return match root.symlink_metadata(path) {
+            Ok(meta) if meta.is_file() => Ok(Some(meta.permissions().mode() & 0o777)),
+            Ok(_) => Err(format!("파일 위치를 확인해 주세요: {path}")),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(err(e)),
+        };
+    }
+    Ok(None)
+}
+
+fn put(root: &Dir, path: &str, b: &[u8], absent: bool, mode: u32) -> R<()> {
     let (dir, name) = parent(root, path, true)?.ok_or("상위 폴더 없음")?;
     let temp = format!(".vibe-{}", Uuid::new_v4());
     let mut opts = OpenOptions::new();
@@ -234,7 +251,14 @@ fn put(root: &Dir, path: &str, b: &[u8], absent: bool) -> R<()> {
     }
     let mut f = dir.open_with(&temp, &opts).map_err(err)?;
     let result = (|| {
-        f.write_all(b).and_then(|_| f.sync_all()).map_err(err)?;
+        f.write_all(b).map_err(err)?;
+        #[cfg(unix)]
+        if path == "run.sh" {
+            use cap_std::fs::{Permissions, PermissionsExt};
+            f.set_permissions(Permissions::from_mode(mode))
+                .map_err(err)?;
+        }
+        f.sync_all().map_err(err)?;
         if absent {
             dir.hard_link(&temp, &dir, &name).map_err(err)
         } else {
@@ -268,14 +292,17 @@ pub fn recover(data: &Path, id: &str, dir: &Path) -> R<()> {
                 None
             };
             let actual = source_file(&root, &e.path)?;
-            if actual == before {
+            let mode = launcher_mode(&root, &e.path)?;
+            if actual == before && mode == e.before_mode {
                 continue;
             }
-            if actual != Some(STANDARD.decode(&e.after).map_err(err)?) {
+            if actual != Some(STANDARD.decode(&e.after).map_err(err)?)
+                || mode.is_some_and(|m| m != (e.before_mode.unwrap_or(0o600) | 0o100))
+            {
                 return Err(format!("외부 수정으로 복구를 보류했습니다: {}", e.path));
             }
             if let Some(b) = before {
-                put(&root, &e.path, &b, false)?
+                put(&root, &e.path, &b, false, e.before_mode.unwrap_or(0o600))?
             } else {
                 let (p, n) = parent(&root, &e.path, false)?.ok_or("파일 경로 변경")?;
                 p.remove_file(n).map_err(err)?
@@ -328,6 +355,7 @@ pub fn apply(
             return Err(format!("파일 경로 충돌: {}", c.path));
         }
         entries.push(Entry {
+            before_mode: launcher_mode(&root, &c.path)?,
             path: c.path.clone(),
             before: before.map(|b| STANDARD.encode(b)),
             after: STANDARD.encode(&c.content),
@@ -346,8 +374,10 @@ pub fn apply(
     let path = txn(data, id);
     save_json(&path, &journal)?;
     let result = (|| {
-        for c in changes {
-            if source_file(&root, &c.path)?.as_ref() != base.get(&c.path) {
+        for (c, entry) in changes.iter().zip(&journal.entries) {
+            if source_file(&root, &c.path)?.as_ref() != base.get(&c.path)
+                || launcher_mode(&root, &c.path)? != entry.before_mode
+            {
                 return Err(format!("외부 파일 변경: {}", c.path));
             }
             put(
@@ -355,6 +385,7 @@ pub fn apply(
                 &c.path,
                 c.content.as_bytes(),
                 !base.contains_key(&c.path),
+                entry.before_mode.unwrap_or(0o600) | 0o100,
             )?;
         }
         commit()

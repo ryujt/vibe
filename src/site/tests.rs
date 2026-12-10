@@ -88,6 +88,51 @@ async fn model_edit_writes_recover_with_receipt() {
         "복구"
     );
 }
+#[cfg(unix)]
+#[tokio::test]
+async fn launcher_can_run_after_apply_and_recovers_its_original_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture().await;
+    let root = workspace::project_dir(&f.data, &f.id).unwrap();
+    let launcher = f.dir.join("run.sh");
+    let changes = [Change {
+        path: "run.sh".into(),
+        content: "#!/bin/sh\nprintf 'ready'\n".into(),
+    }];
+    let apply_script = |commit_ok| {
+        apply(
+            &f.data,
+            &f.id,
+            &f.dir,
+            (&f.chat, "launcher"),
+            &source_snapshot(&root)?,
+            &changes,
+            || {
+                if commit_ok {
+                    Ok(())
+                } else {
+                    Err("저장 실패".into())
+                }
+            },
+        )
+    };
+    apply_script(true).unwrap();
+    assert_eq!(
+        std::process::Command::new(&launcher)
+            .output()
+            .unwrap()
+            .stdout,
+        b"ready"
+    );
+    assert!(!snapshot(&f.dir).unwrap().contains_key("run.sh"));
+    assert!(!editable("sub/run.sh"));
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(apply_script(false).is_err());
+    assert_eq!(launcher_mode(&root, "run.sh").unwrap(), Some(0o640));
+    apply_script(true).unwrap();
+    assert_eq!(launcher_mode(&root, "run.sh").unwrap(), Some(0o740));
+}
+
 impl Fixture {
     async fn request(&self, method: &str, action: &str) -> R<Value> {
         handle(
