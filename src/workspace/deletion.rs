@@ -53,9 +53,17 @@ pub(super) fn delete(data: &Path, id: &str, body: &Value) -> R<Value> {
             bound(project)?;
             let app_data = real_dir(data)?;
             if app_data.starts_with(path)
-                || ["agent", "tools", "jobs", "events", "builds", "transactions"]
-                    .iter()
-                    .any(|name| path.starts_with(app_data.join(name)))
+                || [
+                    "agent",
+                    "tools",
+                    "jobs",
+                    "events",
+                    "builds",
+                    "transactions",
+                    "request-history",
+                ]
+                .iter()
+                .any(|name| path.starts_with(app_data.join(name)))
                 || path.parent().is_none()
                 || std::env::home_dir().is_some_and(|home| home.starts_with(path))
                 || catalog.root.starts_with(path)
@@ -76,6 +84,7 @@ pub(super) fn delete(data: &Path, id: &str, body: &Value) -> R<Value> {
         }
         for path in [
             data.join("jobs").join(id),
+            data.join("request-history").join(id),
             data.join("events").join(format!("{id}.jsonl")),
             data.join("builds").join(id),
             data.join("transactions").join(format!("{id}.json")),

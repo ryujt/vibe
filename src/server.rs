@@ -1,4 +1,7 @@
-use crate::{agent, jobs::Jobs, site, turns, workspace, Instance, Result};
+use crate::{
+    agent, jobs::Jobs, project_request::Request as ProjectRequest, site, turns, workspace,
+    Instance, Result,
+};
 use axum::{
     body::{to_bytes, Body},
     extract::{Request, State},
@@ -235,6 +238,24 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
     } else {
         None
     };
+    // Read requests and cancellation must remain available while an agent is busy.
+    if let Some(title) = work_title(m, &parts) {
+        let route = parts[1..].join("/");
+        let method = m.to_owned();
+        let is_chat_creation = matches!(parts.as_slice(), ["projects", _, "chats"]);
+        let result =
+            tokio::spawn(async move { project_work(app, &method, &route, &title, body).await })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+        return match result {
+            Ok(v) if is_chat_creation => (StatusCode::CREATED, Json(v)).into_response(),
+            Err(message) if message == workspace::MISSING => error(StatusCode::NOT_FOUND, message),
+            Err(message) if message == workspace::INVALID => {
+                error(StatusCode::BAD_REQUEST, message)
+            }
+            other => json_response(other),
+        };
+    }
     if let Some(answer) = workspace::handle(&app.data, m, &parts, &body).await {
         if let ("DELETE", ["projects", id]) = (m, parts.as_slice()) {
             if answer.is_ok() {
@@ -265,32 +286,13 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
     }
     match (m, parts.as_slice()) {
         ("POST", ["folder"]) => json_response(pick_folder().await),
-        ("POST", ["projects", id, "chats", chat, "turns"]) => {
-            let id = id.to_string();
-            let chat = chat.to_string();
-            // Detach model work from WebView navigation. An explicit cancel request stops it.
-            json_response(
-                tokio::spawn(async move { turns::turn(app, &id, &chat, body).await })
-                    .await
-                    .unwrap_or_else(|e| Err(e.to_string())),
-            )
-        }
         ("GET", ["projects", id, "chats", chat, "jobs"]) => {
             json_response(app.jobs.list(&app.data, id, chat))
         }
         ("POST", ["projects", id, "chats", chat, "jobs", key, "cancel"]) => {
             json_response(app.jobs.cancel(id, chat, key))
         }
-        ("POST", ["projects", id, "documents", doc, "generate"]) => {
-            json_response(turns::document(&app, id, doc, &body).await)
-        }
-        (_, ["projects", id, "build", ..] | ["projects", id, "run"]) => {
-            let lock = app.project_lock(id);
-            let _guard = if method == Method::POST {
-                Some(lock.lock().await)
-            } else {
-                None
-            };
+        ("GET", ["projects", _, "build"]) => {
             if let Some(answer) = site::handle(&app.data, m, &parts, &body).await {
                 return json_response(answer);
             }
@@ -299,6 +301,127 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
         _ => error(StatusCode::NOT_FOUND, "경로를 찾을 수 없습니다."),
     }
 }
+fn work_title(method: &str, path: &[&str]) -> Option<String> {
+    let title = match (method, path) {
+        ("POST", ["projects", _, "chats"]) => "새 채팅",
+        ("POST", ["projects", _, "chats", _, "turns"]) => "채팅 요청",
+        ("POST", ["projects", _, "documents", doc, "generate"]) => {
+            return Some(format!("설계 문서 생성·개정 · {doc}"))
+        }
+        ("PUT", ["projects", _, "documents", doc]) => {
+            return Some(format!("설계 문서 저장 · {doc}"))
+        }
+        ("POST", ["projects", _, "build"]) => "프로젝트 빌드",
+        ("POST", ["projects", _, "build", "decision"]) => "빌드 도구 설치 결정",
+        ("POST", ["projects", _, "run"]) => "프로젝트 실행",
+        _ => return None,
+    };
+    Some(title.into())
+}
+
+// Keep work alive across WebView navigation and serialize the source operation and
+// its checkpoint under the same lock, including manual saves and no-change requests.
+async fn project_work(
+    app: Arc<App>,
+    method: &str,
+    route: &str,
+    title: &str,
+    mut body: Value,
+) -> Result<Value> {
+    let mut parts = vec!["projects"];
+    parts.extend(route.split('/'));
+    let id = parts[1];
+    if body.is_null() {
+        body = json!({});
+    }
+    if !body.is_object() {
+        return Err(workspace::INVALID.into());
+    }
+    let key = match body.get("requestId") {
+        Some(value) => value
+            .as_str()
+            .filter(|v| valid_key(v))
+            .ok_or("잘못된 요청 ID입니다.")?
+            .to_owned(),
+        None => crate::token(),
+    };
+    let lock = app.project_lock(id);
+    let _guard = lock.lock().await;
+    let service = app.clone();
+    let target = route.to_owned();
+    let verb = method.to_owned();
+    let label = title.to_owned();
+    let request_key = key.clone();
+    let (request, cached, mut body) = tokio::task::spawn_blocking(move || {
+        let (request, cached) =
+            ProjectRequest::prepare(&service, &verb, &target, &label, &body, &request_key)?;
+        Ok::<_, String>((request, cached, body))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if let Some(value) = cached {
+        if let ["projects", _, "chats", chat, "turns"] = parts.as_slice() {
+            app.jobs.reconcile_committed(&app.data, id, chat, &key)?;
+        }
+        // A preview URL belongs to the running process. Reopen it after restart
+        // without checkpointing the same request a second time.
+        if let ["projects", _, "run"] = parts.as_slice() {
+            return site::handle(&app.data, method, &parts, &body)
+                .await
+                .unwrap();
+        }
+        return Ok(value);
+    }
+    body["requestId"] = json!(key);
+    request.begin()?;
+    let mut agent_started = false;
+    let result = match (method, parts.as_slice()) {
+        ("POST", ["projects", _, "chats", chat, "turns"]) => {
+            turns::turn(&app, id, chat, body, &mut agent_started).await
+        }
+        ("POST", ["projects", _, "documents", doc, "generate"]) => {
+            turns::document(&app, id, doc, &body, request.attempt(), &mut agent_started).await
+        }
+        ("POST", ["projects", _, "chats"]) => workspace::create_chat(
+            &app.data,
+            id,
+            body["name"].as_str().unwrap_or(""),
+            request.attempt(),
+        ),
+        ("PUT", ["projects", _, "documents", doc]) => workspace::save_document_edit(
+            &app.data,
+            id,
+            doc,
+            body["content"].as_str().unwrap_or(""),
+            body["revision"].as_str().unwrap_or(""),
+            "",
+            Some(request.attempt()),
+        ),
+        _ => site::handle(&app.data, method, &parts, &body)
+            .await
+            .unwrap(),
+    };
+    let record_failure =
+        agent_started || matches!(parts.as_slice(), ["projects", _, "build" | "run"]);
+    let data = app.data.clone();
+    let project = id.to_owned();
+    let cancelled = result
+        .as_ref()
+        .is_err_and(|message| message == turns::CANCELLED);
+    let result = tokio::task::spawn_blocking(move || {
+        request.finish(&data, &project, result, record_failure)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let ["projects", _, "chats", chat, "turns"] = parts.as_slice() {
+        if agent_started {
+            app.jobs
+                .finish(&app.data, id, chat, &key, &result, cancelled)?;
+        }
+    }
+    result
+}
+
 pub fn valid_key(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128

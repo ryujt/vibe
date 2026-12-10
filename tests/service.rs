@@ -396,3 +396,6 @@ mod webkit;
 
 #[path = "cases/startup.rs"]
 mod startup;
+
+#[path = "cases/git_history.rs"]
+mod git_history;

@@ -6,6 +6,8 @@ const LIMIT: usize = 8 << 20;
 const CONFLICT: &str = "문서가 변경되었습니다. 최신 내용을 다시 확인해 주세요";
 #[derive(Serialize, Deserialize)]
 pub(super) struct Edit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attempt: Option<String>,
     #[serde(default)]
     input: String,
     document: String,
@@ -150,6 +152,36 @@ pub fn read_document(data: &Path, id: &str, doc_id: &str) -> R<Value> {
     }
     Ok(doc)
 }
+pub fn saved_document_attempt(
+    data: &Path,
+    id: &str,
+    doc_id: &str,
+    attempt: &str,
+) -> R<Option<Value>> {
+    let saved = with(
+        data,
+        |c| {
+            Ok(c.projects[index(c, id)?]
+                .revisions
+                .iter()
+                .rev()
+                .find(|r| {
+                    r.attempt.as_deref() == Some(attempt)
+                        && r.document == doc_id
+                        && r.status != "conflict"
+                })
+                .map(|r| r.after.clone()))
+        },
+        false,
+    )?;
+    match saved {
+        Some(revision) => {
+            let doc = read_document(data, id, doc_id)?;
+            Ok((doc["revision"] == revision).then_some(doc))
+        }
+        None => Ok(None),
+    }
+}
 pub fn save_document_edit(
     data: &Path,
     id: &str,
@@ -157,6 +189,7 @@ pub fn save_document_edit(
     content: &str,
     revision: &str,
     input: &str,
+    attempt: Option<&str>,
 ) -> R<Value> {
     name(doc_id)?;
     if content.trim().is_empty() || content.len() > LIMIT || revision.is_empty() {
@@ -179,11 +212,12 @@ pub fn save_document_edit(
     } else {
         "pending"
     };
-    if status == "unchanged" && input.is_empty() {
+    if status == "unchanged" && input.is_empty() && attempt.is_none() {
         return Ok(doc);
     }
     let after = hash(content.as_bytes());
     let e = Edit {
+        attempt: attempt.map(str::to_owned),
         input: input.into(),
         document: doc_id.into(),
         before: revision.into(),

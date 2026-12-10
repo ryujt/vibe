@@ -3,7 +3,7 @@ mod deletion;
 mod documents;
 use crate::save_json;
 use cap_std::{ambient_authority, fs::Dir};
-pub use documents::{document_types, read_document, save_document_edit};
+pub use documents::{document_types, read_document, save_document_edit, saved_document_attempt};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -266,8 +266,9 @@ fn registration(data: &Path, name: &str, path: &str, reconnect: Option<&str>) ->
     } else {
         real_dir(&absolute(path)?)?
     };
+    let dir = open(&path)?;
     let result = (|| {
-        let signature = identity(&open(&path)?)?;
+        let signature = identity(&dir)?;
         if c.projects
             .iter()
             .any(|p| p.path == path && p.identity != signature)
@@ -278,6 +279,9 @@ fn registration(data: &Path, name: &str, path: &str, reconnect: Option<&str>) ->
             if c.projects[index(&c, id)?].identity != signature {
                 return Err(LOCATION.into());
             }
+        }
+        if new {
+            crate::history::initialize(&path)?;
         }
         let v = if let Some(p) = c.projects.iter_mut().find(|p| p.identity == signature) {
             p.path = path.clone();
@@ -309,7 +313,11 @@ fn registration(data: &Path, name: &str, path: &str, reconnect: Option<&str>) ->
         Ok(v)
     })();
     if new && result.is_err() {
-        let _ = fs::remove_dir(path);
+        // This UUID directory was created exclusively for the failed registration.
+        let _ = dir.remove_dir_all(".git");
+        if open(&path).and_then(|current| identity(&current)).ok() == identity(&dir).ok() {
+            let _ = fs::remove_dir(path);
+        }
     }
     result
 }
@@ -320,6 +328,27 @@ fn conversation<'a>(c: &'a mut Catalog, id: &str, chat: &str) -> R<&'a mut Proje
         return Err(MISSING.into());
     }
     Ok(p)
+}
+pub fn create_chat(data: &Path, id: &str, name: &str, attempt: &str) -> R<Value> {
+    with(
+        data,
+        |c| {
+            let i = index(c, id)?;
+            let p = &mut c.projects[i];
+            bound(p)?;
+            let mut chat = Chat {
+                id: attempt.into(),
+                name: "새 채팅".into(),
+            };
+            if !name.trim().is_empty() {
+                chat.name = name.trim().into()
+            }
+            let v = json!(chat);
+            p.chats.insert(0, chat);
+            Ok(v)
+        },
+        true,
+    )
 }
 pub fn chats(data: &Path, id: &str) -> R<Value> {
     with(data, |c| Ok(json!(c.projects[index(c, id)?].chats)), false)
@@ -452,28 +481,9 @@ pub async fn handle(data: &Path, method: &str, parts: &[&str], body: &Value) -> 
         ("DELETE", ["projects", id]) => deletion::delete(data, id, body),
         ("POST", ["projects", id, "reconnect"]) => registration(data, "", field("path"), Some(id)),
         ("GET", ["projects", id, "chats"]) => project_path(data, id).and_then(|_| chats(data, id)),
-        ("POST", ["projects", id, "chats"]) => with(
-            data,
-            |c| {
-                let i = index(c, id)?;
-                let p = &mut c.projects[i];
-                bound(p)?;
-                let mut chat = default_chat();
-                if !field("name").trim().is_empty() {
-                    chat.name = field("name").trim().into()
-                }
-                let v = json!(chat);
-                p.chats.insert(0, chat);
-                Ok(v)
-            },
-            true,
-        ),
         ("GET", ["projects", id, "chats", chat, "messages"]) => messages(data, id, chat),
         ("GET", ["projects", id, "documents"]) => documents::list_documents(data, id),
         ("GET", ["projects", id, "documents", doc]) => read_document(data, id, doc),
-        ("PUT", ["projects", id, "documents", doc]) => {
-            save_document_edit(data, id, doc, field("content"), field("revision"), "")
-        }
         _ => return None,
     })
 }

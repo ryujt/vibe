@@ -114,7 +114,7 @@ fn disk_document_conflict_and_recovery() {
         "missing"
     );
     assert!(!dir.join("docs").exists());
-    let doc = save_document_edit(&data, id, "flow", "초안", "missing", "작성").unwrap();
+    let doc = save_document_edit(&data, id, "flow", "초안", "missing", "작성", None).unwrap();
     fs::write(dir.join("docs/flow.md"), "외부 교정").unwrap();
     assert!(save_document_edit(
         &data,
@@ -122,7 +122,8 @@ fn disk_document_conflict_and_recovery() {
         "flow",
         "수정",
         doc["revision"].as_str().unwrap(),
-        "수정 요청"
+        "수정 요청",
+        None
     )
     .is_err());
     let current = read_document(&data, id, "flow").unwrap();
@@ -145,7 +146,7 @@ fn disk_document_conflict_and_recovery() {
         fs::remove_dir_all(dir.join("docs")).unwrap();
         std::os::unix::fs::symlink(&external, dir.join("docs")).unwrap();
         assert!(read_document(&data, id, "flow").is_err());
-        assert!(save_document_edit(&data, id, "flow", "변경", "missing", "test").is_err());
+        assert!(save_document_edit(&data, id, "flow", "변경", "missing", "test", None).is_err());
         assert!(!external.join("flow.md").exists());
     }
 }
@@ -171,7 +172,7 @@ async fn private_creation_and_internal_document_alias() {
     assert_eq!(root.metadata().unwrap().permissions().mode() & 0o077, 0);
     fs::create_dir(root.join("design")).unwrap();
     symlink("design", root.join("docs")).unwrap();
-    save_document_edit(&data, id, "system", "기존 연결 보존", "missing", "").unwrap();
+    save_document_edit(&data, id, "system", "기존 연결 보존", "missing", "", None).unwrap();
     assert_eq!(
         fs::read_to_string(root.join("design/system.md")).unwrap(),
         "기존 연결 보존"

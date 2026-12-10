@@ -2,7 +2,10 @@
 mod agent;
 #[cfg(target_os = "macos")]
 mod desktop;
+mod git_binary;
+mod history;
 mod jobs;
+mod project_request;
 mod server;
 mod site;
 mod turns;
@@ -164,6 +167,14 @@ fn finder_path() {
 fn run() -> Result<()> {
     let opts = options()?;
     finder_path();
+    let git = git_binary::executable()?;
+    let helper_dir = git
+        .parent()
+        .ok_or("내장 Git 폴더를 찾을 수 없습니다.")?
+        .to_owned();
+    let path = env::var_os("PATH").unwrap_or_default();
+    let dirs = std::iter::once(helper_dir).chain(env::split_paths(&path));
+    env::set_var("PATH", env::join_paths(dirs).map_err(|e| e.to_string())?);
     fs::create_dir_all(&opts.data).map_err(|e| e.to_string())?;
     let data = opts.data.canonicalize().map_err(|e| e.to_string())?;
     let lock = fs::OpenOptions::new()

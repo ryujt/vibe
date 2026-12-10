@@ -179,12 +179,27 @@ impl Jobs {
         j["updated"] = json!(Utc::now());
         if let Err(e) = result {
             j["error"] = json!(e)
+        } else if let Some(object) = j.as_object_mut() {
+            object.remove("error");
         }
         let written = save_json(&file, &j);
         active.remove(&(id.into(), chat.into(), key.into()));
         drop(active);
         written?;
         self.publish(data, id, &format!("turn.{status}"), key);
+        Ok(())
+    }
+    pub fn reconcile_committed(&self, data: &Path, id: &str, chat: &str, key: &str) -> Result<()> {
+        let file = path(data, id, chat, key);
+        let file = match fs::File::open(file) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let job: Value = serde_json::from_reader(file).map_err(workspace::err)?;
+        if job["status"] != "completed" {
+            self.finish(data, id, chat, key, &Ok(Value::Null), false)?;
+        }
         Ok(())
     }
     pub fn cancel(&self, id: &str, chat: &str, key: &str) -> Result<Value> {

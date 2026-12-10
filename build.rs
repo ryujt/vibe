@@ -1,6 +1,7 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -62,7 +63,29 @@ fn embed(root: &str, name: &str) {
     )
     .unwrap();
 }
+fn bundle_git() {
+    println!("cargo:rerun-if-changed=packaging/git");
+    let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("bundled-git");
+    let compiler = cc::Build::new()
+        .opt_level(2)
+        .debug(false)
+        .warnings(false)
+        .get_compiler();
+    let status = Command::new("python3")
+        .arg("packaging/git/build.py")
+        .arg(&output)
+        .arg(compiler.path())
+        .args(compiler.args())
+        .status()
+        .expect("run bundled Git build");
+    assert!(status.success(), "failed to build bundled Git");
+    println!(
+        "cargo:rustc-env=VIBE_BUNDLED_GIT={}",
+        output.join("Helpers/git").display()
+    );
+}
 fn main() {
+    bundle_git();
     embed("internal/agent/skills", "SKILLS");
     embed("web", "WEB");
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
