@@ -251,3 +251,82 @@
 .diagram-render-frame { position: fixed; left: -16000px; top: 0; width: 1200px; height: 900px; visibility: hidden; pointer-events: none; border: 0; }
 
 .smartmd-source { white-space: pre-wrap; }
+
+.smartmd-block { position: relative; max-width: 100%; }
+div.smartmd-block { margin: 16px 0; }
+span.smartmd-block { display: inline-block; vertical-align: middle; }
+.smartmd-block > img { display: block; }
+.smartmd-block > :is(pre, .mermaid, .jobflow-diagram, .layout-diagram) { margin: 0; }
+.smartmd-block > :is(.smartmd-expand, .smartmd-copy) {
+  position: absolute;
+  top: min(6px, 10%);
+  right: min(6px, 100% - 32px);
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  color: #174e48;
+  background: #fffffff2;
+  box-shadow: 0 1px 5px #122d2826;
+}
+.smartmd-block > .smartmd-copy:not(:last-child) { right: 44px; }
+.smartmd-copy { gap: 6px; white-space: nowrap; }
+.smartmd-block > .smartmd-copy:not([data-copy-state]) span,
+.smartmd-copy[data-copy-state] svg { display: none; }
+.smartmd-block > .smartmd-copy span { font-size: 13px; }
+.smartmd-copy[data-copy-state="copied"] { background: #174e48; color: white; }
+.smartmd-copy[data-copy-state="failed"] { background: #923826; color: white; }
+@media (hover: hover) {
+  .smartmd-block:not(:hover) > :is(.smartmd-expand, .smartmd-copy):not(:focus, [data-copy-state]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.smartmd-fullscreen[open] {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  background: white;
+  color: #202d2c;
+  font: 1rem/1.6 "Inter", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  text-align: left;
+}
+.smartmd-fullscreen > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fafbf8;
+  border-bottom: 1px solid #dce2d8;
+  padding: 10px 20px;
+}
+.smartmd-fullscreen > header > strong { margin-right: auto; }
+.smartmd-close kbd { margin-left: 8px; font-size: 12px; color: #55645e; }
+.smartmd-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: clamp(12px, 3vw, 40px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.smartmd-stage > :is(.mermaid, .jobflow-diagram, .layout-diagram, pre) { margin: 0; }
+.smartmd-stage > :is(.mermaid, .jobflow-diagram) > svg,
+.smartmd .smartmd-stage > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  max-width: none !important; /* Mermaid sets its own max-width inline. */
+  object-fit: contain;
+}
+.smartmd-stage > .layout-diagram { min-width: max-content; min-height: min-content; }
+.smartmd-stage .layout-preview { display: grid; min-height: 100%; font-size: 1rem; }
+.smartmd-stage > pre { font-size: 1rem; }

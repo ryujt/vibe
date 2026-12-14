@@ -78,7 +78,7 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     if (self.web) return;
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
-    for (NSString *name in @[@"vibeChooseFolder", @"vibeOpenPreview", @"vibeDroppedPaths"]) {
+    for (NSString *name in @[@"vibeChooseFolder", @"vibeOpenPreview", @"vibeDroppedPaths", @"vibeCopyText"]) {
         [config.userContentController addScriptMessageHandlerWithReply:self
                                                           contentWorld:WKContentWorld.pageWorld
                                                                   name:name];
@@ -295,9 +295,18 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     return frame.mainFrame && [origin.protocol isEqual:self.workspaceURL.scheme] &&
            [origin.host isEqual:self.workspaceURL.host] && origin.port == self.workspaceURL.port.integerValue;
 }
+- (NSPasteboard *)textPasteboard { return NSPasteboard.generalPasteboard; }
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
                                                           replyHandler:(void (^)(id, NSString *))reply {
     if (![self isWorkspaceFrame:message.frameInfo]) { reply(nil, @"작업 공간의 요청만 지원합니다."); return; }
+    if ([message.name isEqual:@"vibeCopyText"]) {
+        if (![message.body isKindOfClass:NSString.class]) { reply(nil, @"텍스트만 복사할 수 있습니다."); return; }
+        NSPasteboard *board = self.textPasteboard;
+        [board clearContents];
+        if ([board setString:message.body forType:NSPasteboardTypeString]) reply(@YES, nil);
+        else reply(nil, @"텍스트를 복사하지 못했습니다.");
+        return;
+    }
     if ([message.name isEqual:@"vibeDroppedPaths"]) {
         WorkspaceWebView *workspace = (WorkspaceWebView *)self.web;
         NSArray *paths = workspace.droppedPaths ?: @[];
@@ -356,7 +365,7 @@ int vibe_desktop_run(const char *launch_url) {
         desktop = delegate;
         app.delegate = delegate;
         [app run];
-        for (NSString *name in @[@"vibeChooseFolder", @"vibeOpenPreview", @"vibeDroppedPaths"]) {
+        for (NSString *name in @[@"vibeChooseFolder", @"vibeOpenPreview", @"vibeDroppedPaths", @"vibeCopyText"]) {
             [delegate.web.configuration.userContentController removeScriptMessageHandlerForName:name
                                                                                    contentWorld:WKContentWorld.pageWorld];
         }

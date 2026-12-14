@@ -7,6 +7,7 @@ import Layout from "./mdview/layout.js";
 import { navigationToMermaid } from "./mdview/navigation.js";
 import { stateToMermaid } from "./mdview/state.js";
 import { clean } from "./sanitize.js";
+import { enableBlockActions } from "./block-actions.js";
 import { esc } from "../ui.js";
 
 const parser = new Marked({ gfm: true });
@@ -48,7 +49,7 @@ function layoutMarkup(code) {
   return Layout.generateHTML(code);
 }
 
-function preserveFences(source, transform) {
+function preserveFences(source, transform, tabToken) {
   const lines = source.split("\n");
   const fences = [];
   const token = "VIBEFENCE" + crypto.randomUUID().replace(/-/g, "") + "X";
@@ -65,7 +66,8 @@ function preserveFences(source, transform) {
       while (end < lines.length && !close.test(lines[end])) end++;
     }
     masked.push(token + fences.length + "X");
-    fences.push(lines.slice(i, end + 1).join("\n"));
+    // Marked expands leading tabs before it parses fences. Preserve them for copying.
+    fences.push(lines.slice(i, end + 1).join("\n").replace(/^( *)\t/gm, "$1" + tabToken));
     i = end;
   }
   const pattern = new RegExp(token + "(\\d+)X", "g");
@@ -78,6 +80,8 @@ export async function render(target, source, base, folder) {
   const plainCode = renderer.code.bind(renderer);
   const images = [];
   const diagrams = [];
+  const sources = new Map();
+  const tabToken = "VIBETAB" + crypto.randomUUID();
   renderer.image = (src, title, alt) => {
     const path = imagePath(src, folder);
     if (!path) return esc(alt || "이미지");
@@ -86,6 +90,13 @@ export async function render(target, source, base, folder) {
   };
   renderer.checkbox = checked => checked ? "☑ " : "☐ ";
   renderer.code = (code, language = "") => {
+    code = code.replaceAll(tabToken, "\t");
+    const key = crypto.randomUUID();
+    sources.set(key, code);
+    // Keep the original code out of HTML, including for diagrams converted to Mermaid.
+    return codeMarkup(code, language).replace(/^<(pre|div)\b/, `<$1 data-vibe-code="${key}"`);
+  };
+  function codeMarkup(code, language) {
     const lang = language.trim().split(/\s/)[0].toLowerCase();
     if (code.length > 50000) return plainCode(code, language);
     try {
@@ -99,11 +110,11 @@ export async function render(target, source, base, folder) {
       }
     } catch { return plainCode(code, language); }
     return plainCode(code, language);
-  };
+  }
   const parse = content => parser.parse(content, { renderer });
   const transformed = preserveFences(source.replace(/\r\n?/g, "\n"), (masked, restore) =>
-    fixCjkEmphasis(preprocessSmartMd(masked, inner => parse(restore(inner)))));
-  const html = parse(transformed).replace(/<!--SMART_TABLE_(SPEC|ALIGN):([\s\S]*?)-->/g, (_, kind, value) =>
+    fixCjkEmphasis(preprocessSmartMd(masked, inner => parse(restore(inner)))), tabToken);
+  const html = parse(transformed).replaceAll(tabToken, "\t").replace(/<!--SMART_TABLE_(SPEC|ALIGN):([\s\S]*?)-->/g, (_, kind, value) =>
     `<span data-vibe-table="${kind}" data-vibe-value="${esc(value)}"></span>`);
   const result = clean(html);
   for (const marker of result.querySelectorAll("[data-vibe-table]")) {
@@ -133,6 +144,7 @@ export async function render(target, source, base, folder) {
     image.loading = "lazy";
     image.removeAttribute("data-vibe-image");
   }
+  enableBlockActions(result, sources);
   target.replaceChildren(result);
   target.classList.remove("smartmd-source");
   target.onclick = event => {

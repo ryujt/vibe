@@ -2,6 +2,36 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires a macOS graphical session, Cocoa/WebKit, and Xcode Command Line Tools"]
+async fn design_document_editor_in_webkit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
+    let reader = webkit::compile(root).await;
+    let app = Service::start(root).await;
+    app.post("skills", json!({"agent":"claude"})).await;
+    let folder = root.join("editor");
+    let path = folder.join("docs/goal.md");
+    let original = "# 원본\n\n**목표** 정하기\n";
+    let concurrent = "# 다른 창에서 저장한 목표\n";
+    fs::create_dir_all(folder.join("docs")).unwrap();
+    fs::write(&path, original).unwrap();
+    let project = app.post("projects", json!({"path":folder})).await;
+    let doc = format!(
+        "/projects/{}/documents/goal",
+        project["id"].as_str().unwrap()
+    );
+    webkit::run(
+        root,
+        &reader,
+        "editor-browser.js",
+        json!({"docRoute":doc, "original":original, "concurrent":concurrent}),
+    )
+    .await;
+    assert_eq!(fs::read_to_string(path).unwrap(), concurrent);
+}
+
+#[tokio::test]
+#[ignore = "requires a macOS graphical session, Cocoa/WebKit, and Xcode Command Line Tools"]
 async fn composer_progress_and_node_react_files_in_webkit() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

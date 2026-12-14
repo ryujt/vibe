@@ -10,7 +10,7 @@ const html = ("p div span h1 h2 h3 h4 h5 h6 strong b em i del s u sub sup ins kb
 const svg = ("svg g path rect circle ellipse line polygon polyline text tspan textPath defs marker clipPath pattern " +
   "linearGradient radialGradient stop use symbol title desc switch").split(" ");
 const attrs = ("id class style href xlink:href alt title colspan rowspan start align open role aria-label aria-labelledby aria-describedby " +
-  "data-vibe-table data-vibe-value data-vibe-image data-vibe-diagram viewBox preserveAspectRatio d transform points x y x1 x2 y1 y2 dx dy " +
+  "data-vibe-table data-vibe-value data-vibe-image data-vibe-diagram data-vibe-code viewBox preserveAspectRatio d transform points x y x1 x2 y1 y2 dx dy " +
   "width height cx cy rx ry r fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray " +
   "stroke-dashoffset stroke-opacity opacity text-anchor dominant-baseline alignment-baseline font-size font-family font-weight " +
   "marker-end marker-mid marker-start markerWidth markerHeight markerUnits refX refY orient clip-path gradientUnits " +

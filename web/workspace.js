@@ -1,4 +1,5 @@
 import { $, action, api, esc, errorText, link, mount, post, refresh, status } from "./ui.js";
+import { editDocument, hasDocumentEdit } from "./document-editor.js";
 
 const drafts = new Map();
 const turns = new Map();
@@ -412,6 +413,18 @@ async function documentScreen(ctx) {
   const exists = written(doc);
   const ask = preparing.has(key);
   const busy = pendingDocuments.has(key);
+  const edit = () => {
+    if (!ctx.current() || pendingDocuments.has(key)) return;
+    notices.delete(key);
+    editDocument(ctx, key, doc, () => {
+      preparing.delete(key);
+      publish(key, { text: "문서를 저장했어요." });
+    });
+  };
+  if (!busy && hasDocumentEdit(key)) {
+    shell(ctx, "", name);
+    return edit();
+  }
   const chatID = rememberedChat.get(base) || chats[0]?.id;
   const back = chatID ? base + "/chats/" + encodeURIComponent(chatID) : base;
   const body = exists ? `<article class="paper"><small>개정 ${esc(doc.revision.slice(0, 12))}</small>${smartContent(doc.content)}</article>` :
@@ -419,13 +432,15 @@ async function documentScreen(ctx) {
       `<div class="notice stack"><strong>아직 작성된 내용이 없어요</strong><p>이 문서를 생성할까요?</p><div class="row"><button class="primary" id="create-doc">문서 생성</button>${link("돌아가기", back)}</div></div>`;
   const records = (doc.history || []).map(entry => `<li><p class="plain">${esc(entry.input)}</p><small>${esc(({ saved: "저장됨", unchanged: "변경 없음", conflict: "충돌" })[entry.status] || entry.status)} · 개정 ${esc(entry.revision?.slice(0, 12))}</small></li>`).join("");
   const history = records ? `<details class="card"><summary>문서 요청 이력</summary><ol>${records}</ol></details>` : "";
-  const candidate = doc.draft ? `<details class="card"><summary>충돌로 보존된 문서 초안</summary><small>기준 개정 ${esc(doc.draftRevision?.slice(0, 12))}</small>${smartContent(doc.draft)}</details>` : "";
-  shell(ctx, `<div class="document-content"><header><h1>${name}</h1>${exists ? '<button id="update-doc">업데이트</button>' : ""}</header>${body}${candidate}${history}${busy ? progressPanel() : ""}${feedback}
+  const candidate = doc.draft ? `<details class="card"><summary>충돌로 보존된 문서 초안</summary><small>기준 개정 ${esc(doc.draftRevision?.slice(0, 12))}</small>
+    <details><summary>초안 원문 보기</summary><pre class="plain"><code>${esc(doc.draft)}</code></pre></details>${smartContent(doc.draft)}</details>` : "";
+  const controls = exists ? '<button id="update-doc">업데이트</button><button id="edit-doc">수정</button>' : '<button id="edit-doc">직접 작성</button>';
+  shell(ctx, `<div class="document-content"><header><h1>${esc(name)}</h1><div class="row">${controls}</div></header>${body}${candidate}${history}${busy ? progressPanel() : ""}${feedback}
   ${exists && !busy ? suggestions(chip("첫 화면의 표시 항목을 더 자세히 써 주세요") + chip("수정할 내용을 함께 확인해 주세요")) : ""}</div>
   ${composer("문서에 보낼 메시지", exists ? "이 문서에서 수정할 내용을 적으세요." : "문서에 담을 내용을 적으세요.", busy)}`, name);
   renderSmartContent(ctx, "docs");
   const generate = async input => {
-    if (pendingDocuments.has(key)) return;
+    if (!ctx.current() || pendingDocuments.has(key)) return;
     const requestId = crypto.randomUUID();
     pendingDocuments.set(key, { id: requestId, started: Date.now() });
     notices.delete(key);
@@ -446,19 +461,20 @@ async function documentScreen(ctx) {
   if (busy) {
     monitorProgress(ctx, null, pendingDocuments.get(key));
     $("#progress-log").scrollIntoView({ block: "nearest" });
-    document.querySelectorAll("#update-doc, #create-doc").forEach(b => { b.disabled = true; });
+    document.querySelectorAll("#update-doc, #edit-doc, #create-doc").forEach(b => { b.disabled = true; });
   } else {
+    $("#edit-doc").onclick = edit;
     const create = $("#create-doc");
     if (create) create.onclick = () => action(create, $("#feedback"), "기존 요구사항 확인 중…", async () => {
       if (docs.some(item => item.written)) return generate("프로젝트 설계 문서를 바탕으로 작성해 주세요.");
       let requirement = "";
       const ordered = [chatID, ...chats.map(chat => chat.id)].filter(Boolean);
       for (const candidate of new Set(ordered)) {
-        if (requirement || !ctx.current()) break;
+        if (requirement || !create.isConnected || !ctx.current()) break;
         const messages = await api(base + "/chats/" + encodeURIComponent(candidate) + "/messages");
         requirement = (messages || []).filter(m => m.role === "user").map(m => m.content).join("\n").slice(-8000);
       }
-      if (!ctx.current()) return;
+      if (!create.isConnected || !ctx.current()) return;
       if (requirement) return generate("다음 요구사항을 바탕으로 문서를 작성해 주세요.\n" + requirement);
       preparing.add(key);
       refresh();
