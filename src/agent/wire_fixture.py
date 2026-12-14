@@ -73,12 +73,27 @@ class Fixture(BaseHTTPRequestHandler):
         assert "[project-guides/guides/diagram-output-guide.md]" in text
         assert all(f"`{tag}`" in text for tag in ("navigation", "state", "jobflow"))
         for tool in json.loads(text).get("tools", []):
+            # Codex may namespace its single question tool. Still reject
+            # every additional tool, including any inside the namespace.
+            if self.server.provider == "codex" and tool.get("type") == "namespace":
+                assert tool["name"] == "message_user" and len(tool["tools"]) == 1
+                tool = tool["tools"][0]
             permitted = (self.server.provider == "gemini" and tool == {"functionDeclarations": []}) or (
                 self.server.provider == "codex" and tool.get("type") == "function" and tool.get("name") == "request_user_input")
             assert permitted, f"unexpected tool {tool.get('name')}"
+        assert "vibe_search_context" in text and "vibe_read_context" in text
         got_guide = "[project-guides/guides/navigation-diagram-guide.md]" in text
-        self.server.observed.append(got_guide)
-        reply = "fixture reply" if got_guide else '{"vibe_read_guides":["guides/navigation-diagram-guide.md"]}'
+        found = "chat/1/1" in text and "TransitMarker" in text
+        read = "FinalEvidence7824" in text
+        self.server.observed.append((got_guide, found, read))
+        if not got_guide:
+            reply = '{"vibe_read_guides":["guides/navigation-diagram-guide.md"]}'
+        elif not found:
+            reply = '{"vibe_search_context":{"query":"TransitMarker","kind":"chat"}}'
+        elif not read:
+            reply = '{"vibe_read_context":["chat/1/1"]}'
+        else:
+            reply = "fixture reply"
         self.respond(stream(self.server.provider,reply))
 
     def respond(self, body):
@@ -137,8 +152,8 @@ exec "$VIBE_REAL_CODEX" -c 'model_provider="fixture"' -c 'model="gpt-5.2"' -c 'm
                 shim.chmod(0o700)
                 env["PATH"]=tmp+os.pathsep+env["PATH"]
             subprocess.run([sys.argv[1],"agent::tests::isolated_cli_client","--exact","--ignored","--nocapture"],env=env,timeout=40,check=True)
-            assert server.observed==[False,True],(provider,server.observed)
-            print(provider,"completed both local model turns",flush=True)
+            assert server.observed == [(False,False,False),(True,False,False),(True,True,False),(True,True,True)], (provider,server.observed)
+            print(provider,"completed guide, search, read and final local turns",flush=True)
 
 
 main()

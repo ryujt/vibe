@@ -28,7 +28,7 @@ export async function setup(agents, current, lastWorkspace) {
   }
   const header = agents.some(a => a.selected)
     ? link(lastWorkspace ? "작업으로 돌아가기" : "프로젝트 목록", lastWorkspace || "/projects") : "";
-  show("setup", "시작 설정", `<div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 대화와 작업에 필요한 파일 내용이 선택한 도구의 모델 서비스로 전달될 수 있어요.</p></div>
+  show("setup", "시작 설정", `<div class="intro"><h1>함께 작업할 에이전트</h1><p class="mute">이 컴퓨터에서 프로젝트를 만들고 고칠 도구를 선택하세요. 선택한 모델 서비스에 같은 프로젝트의 다른 채팅과 답변, 설계 문서와 수정 요청, Git 커밋 제목과 변경 경로, 소스 내용이 전달될 수 있어요.</p></div>
   <div class="scene"><form class="card stack" id="root-form"><label class="field">프로젝트 저장 폴더<input required name="root" value="${esc(settings.root)}"></label><small>폴더를 선택하거나 경로를 입력하세요. 새 프로젝트부터 적용됩니다.</small><div class="row"><button type="button" data-picker>폴더 선택</button><button>저장</button>${feedback}</div></form>
   <section class="card stack"><label class="item"><span><b>모든 권한으로 실행</b><small>켜면 다음 프로젝트 채팅부터 에이전트가 현재 사용자 권한으로 파일을 변경하고 설치·실행·테스트 명령을 직접 수행할 수 있어요.</small></span><input id="full-access" type="checkbox" ${settings.fullAccess ? "checked" : ""}></label><span id="access-status" role="status"></span></section>
   <form class="stack" id="agent-form">${group("설치된 에이전트", agents.filter(a => a.installed), '<div class="notice">설치된 에이전트를 찾지 못했어요. 로컬 CLI를 설치한 뒤 다시 확인하세요.</div>')}

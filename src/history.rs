@@ -9,6 +9,9 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+mod context;
+pub use context::{context, context_sources};
+
 type R<T> = Result<T, String>;
 const MAIN: &str = "refs/heads/main";
 const SEPARATE: &str = "독립적인 일반 Git 프로젝트 폴더를 선택해 주세요. 연결된 작업 트리와 서브모듈은 지원하지 않습니다.";
@@ -80,6 +83,12 @@ struct Repo {
 
 impl Repo {
     fn open(dir: &Path) -> R<Self> {
+        let repo = Self::validated(dir, true)?;
+        repo.recover_index()?;
+        Ok(repo)
+    }
+
+    fn validated(dir: &Path, initialize: bool) -> R<Self> {
         let root = dir.canonicalize().map_err(err)?;
         if !root.is_dir()
             || root
@@ -100,7 +109,7 @@ impl Repo {
         match fs::symlink_metadata(&repo.git) {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => return Err(SEPARATE.into()),
-            Err(e) if e.kind() == ErrorKind::NotFound => {
+            Err(e) if initialize && e.kind() == ErrorKind::NotFound => {
                 if repo.root.join("HEAD").is_file() && repo.root.join("objects").is_dir() {
                     return Err(SEPARATE.into());
                 }
@@ -177,7 +186,6 @@ impl Repo {
             }
         }
         repo.check_main()?;
-        repo.recover_index()?;
         Ok(repo)
     }
 
@@ -523,6 +531,108 @@ mod tests {
             .output()
             .unwrap();
         String::from_utf8(checked(output).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn context_reads_committed_metadata_without_touching_the_index() {
+        let project = tempdir().unwrap();
+        let dir = project.path();
+        assert!(context(dir).unwrap().is_empty());
+        assert!(!dir.join(".git").exists());
+        git(dir, &["init", "-b", "main", "--template="]);
+        assert!(context(dir).unwrap().is_empty());
+        fs::create_dir(dir.join(".ssh")).unwrap();
+        for name in [
+            "\n새\t파일.md",
+            ".env.local",
+            ".ssh/secret",
+            "private.pem",
+            "app.js",
+        ] {
+            fs::write(dir.join(name), "private file body").unwrap();
+        }
+        git(dir, &["add", "."]);
+        git(
+            dir,
+            &["commit", "-m", "프로젝트 시작", "-m", "private commit body"],
+        );
+        fs::remove_file(dir.join("app.js")).unwrap();
+        git(dir, &["commit", "-am", "파일 삭제"]);
+        checkpoint(dir, "empty", "빈 요청").unwrap();
+        let tip = git(dir, &["rev-parse", "main"]);
+        fs::write(dir.join("staged.txt"), "staged").unwrap();
+        git(dir, &["add", "."]);
+        let index = fs::read(dir.join(".git/index")).unwrap();
+        let lock = dir.join(".git/index.lock");
+        fs::write(&lock, "user lock").unwrap();
+        let rows = context(dir).unwrap();
+        assert_eq!(rows.len(), 3);
+        let fields: Vec<_> = rows[0].split('\t').collect();
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[0], tip.trim());
+        assert!(chrono::DateTime::parse_from_rfc3339(fields[1]).is_ok());
+        assert_eq!(fields[2], "빈 요청");
+        assert!(rows[1].ends_with("\t파일 삭제\tapp.js"));
+        assert!(rows[2].ends_with("\t프로젝트 시작\t\\n새\\t파일.md\tapp.js"));
+        assert_eq!(fs::read(dir.join(".git/index")).unwrap(), index);
+        assert_eq!(fs::read(lock).unwrap(), b"user lock");
+        assert_eq!(git(dir, &["rev-parse", "main"]), tip);
+    }
+
+    #[test]
+    fn context_follows_merged_commits_and_marks_truncation() {
+        let project = tempdir().unwrap();
+        let dir = project.path();
+        initialize(dir).unwrap();
+        git(dir, &["checkout", "-b", "feature"]);
+        fs::write(dir.join("feature.js"), "file").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-m", "feature"]);
+        git(dir, &["checkout", "main"]);
+        git(dir, &["merge", "--no-ff", "feature", "-m", "merge"]);
+        let rows = context(dir).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].ends_with("\tmerge\tfeature.js"));
+        assert!(rows[1].ends_with("\tfeature\tfeature.js"));
+        assert!(rows[2].ends_with("\t프로젝트 시작"));
+        let repo = Repo::validated(dir, false).unwrap();
+        let sample = context::read_log(&repo, 100).unwrap();
+        assert_eq!(sample[0], rows[0]);
+        assert!(sample.last().unwrap().starts_with("[Git 기록 생략"));
+    }
+
+    #[test]
+    fn context_sources_excludes_private_ignored_and_nested_files() {
+        let project = tempdir().unwrap();
+        let dir = project.path();
+        assert!(context_sources(dir).unwrap().is_empty());
+        assert!(!dir.join(".git").exists());
+        git(dir, &["init", "-b", "main", "--template="]);
+        let nested = dir.join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("tracked.js"), "in parent index").unwrap();
+        for name in ["tracked.js", "ignored.json", ".env.local", "private.pem"] {
+            fs::write(dir.join(name), "existing").unwrap();
+        }
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-m", "initial"]);
+        fs::write(dir.join(".gitignore"), "*.json\n").unwrap();
+        for name in [
+            "new.js",
+            "new.json",
+            ".env.example",
+            ".env.secret",
+            ".vibe-hidden",
+        ] {
+            fs::write(dir.join(name), "new").unwrap();
+        }
+        initialize(&nested).unwrap();
+        fs::write(nested.join("nested.js"), "separate").unwrap();
+        let allowed = context_sources(dir).unwrap();
+        assert_eq!(
+            allowed.into_iter().collect::<Vec<_>>(),
+            [".env.example", ".gitignore", "new.js", "tracked.js"]
+        );
     }
 
     #[test]

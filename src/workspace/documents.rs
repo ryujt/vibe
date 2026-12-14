@@ -84,7 +84,7 @@ fn contents(dir: Option<&Dir>, id: &str) -> R<Value> {
     doc["content"] = json!(String::from_utf8(b).map_err(err)?);
     Ok(doc)
 }
-fn reconcile(c: &mut Catalog, i: usize, doc: &mut Value) -> bool {
+fn reconcile(c: &mut Catalog, i: usize, doc: &mut Value, display: bool) -> bool {
     let mut changed = false;
     if let Some(e) = c.projects[i]
         .revisions
@@ -101,10 +101,13 @@ fn reconcile(c: &mut Catalog, i: usize, doc: &mut Value) -> bool {
             }
             changed = true;
         }
-        if e.status == "conflict" {
+        if display && e.status == "conflict" {
             doc["draft"] = json!(e.draft);
             doc["draftRevision"] = json!(e.before);
         }
+    }
+    if !display {
+        return changed;
     }
     let history: Vec<_> = c.projects[i]
         .revisions
@@ -147,11 +150,72 @@ pub fn read_document(data: &Path, id: &str, doc_id: &str) -> R<Value> {
     let root = bound(&c.projects[i])?;
     let dir = folder(&root, false)?;
     let mut doc = contents(dir.as_ref(), doc_id)?;
-    if reconcile(&mut c, i, &mut doc) {
+    if reconcile(&mut c, i, &mut doc, true) {
         save_json(&data.join("workspace.json"), &c)?
     }
     Ok(doc)
 }
+/// One catalog read for a request. Only persisted messages and revision metadata
+/// leave the workspace, never pending drafts, job logs or cached HTTP responses.
+pub struct RequestData {
+    pub root: Dir,
+    pub path: PathBuf,
+    pub documents: BTreeMap<&'static str, Value>,
+    pub messages: Vec<Value>,
+    pub edits: Vec<Value>,
+}
+
+pub fn request_data(data: &Path, id: &str) -> R<RequestData> {
+    let _g = LOCK.lock().map_err(err)?;
+    let mut c = load(data)?;
+    let i = index(&c, id)?;
+    let root = bound(&c.projects[i])?;
+    let dir = folder(&root, false)?;
+    let mut documents = BTreeMap::new();
+    let mut changed = false;
+    for (key, _) in document_types() {
+        let mut doc = contents(dir.as_ref(), key)?;
+        changed |= reconcile(&mut c, i, &mut doc, false);
+        documents.insert(key, doc);
+    }
+    if changed {
+        save_json(&data.join("workspace.json"), &c)?;
+    }
+    let mut project = c.projects.swap_remove(i);
+    let mut messages = Vec::new();
+    for room in project.chats {
+        if let Some(items) = project.messages.remove(&room.id) {
+            let count = items.len();
+            for (n, message) in items.into_iter().enumerate() {
+                let mut row = json!({"chat":room.id,"sequence":n + 1,"role":message.role});
+                if n + 1 == count {
+                    row["chatName"] = json!(room.name.chars().take(80).collect::<String>());
+                }
+                row["content"] = Value::String(message.content);
+                messages.push(row);
+            }
+        }
+    }
+    let edits = project
+        .revisions
+        .into_iter()
+        .enumerate()
+        .map(|(n, e)| {
+            let mut row =
+                json!({"sequence":n+1,"document":e.document,"status":e.status,"revision":e.after});
+            row["input"] = Value::String(e.input);
+            row
+        })
+        .collect();
+    Ok(RequestData {
+        root,
+        path: project.path,
+        documents,
+        messages,
+        edits,
+    })
+}
+
 pub fn saved_document_attempt(
     data: &Path,
     id: &str,
@@ -202,7 +266,7 @@ pub fn save_document_edit(
     let root = bound(&c.projects[i])?;
     let dir = folder(&root, false)?;
     let mut doc = contents(dir.as_ref(), doc_id)?;
-    if reconcile(&mut c, i, &mut doc) {
+    if reconcile(&mut c, i, &mut doc, true) {
         save_json(&path, &c)?
     }
     let status = if doc["revision"] != revision {
@@ -234,7 +298,7 @@ pub fn save_document_edit(
     match status {
         "conflict" => return Err(CONFLICT.into()),
         "unchanged" => {
-            reconcile(&mut c, i, &mut doc);
+            reconcile(&mut c, i, &mut doc, true);
             return Ok(doc);
         }
         _ => {}
@@ -274,7 +338,7 @@ pub fn save_document_edit(
     let _ = dir.remove_file(&temp);
     result?;
     doc = json!({"id":doc_id,"name":self::name(doc_id)?,"content":content,"revision":after});
-    reconcile(&mut c, i, &mut doc);
+    reconcile(&mut c, i, &mut doc, true);
     save_json(&path, &c)?;
     Ok(doc)
 }

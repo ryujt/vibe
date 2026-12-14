@@ -3,7 +3,9 @@ mod deletion;
 mod documents;
 use crate::save_json;
 use cap_std::{ambient_authority, fs::Dir};
-pub use documents::{document_types, read_document, save_document_edit, saved_document_attempt};
+pub use documents::{
+    read_document, request_data, save_document_edit, saved_document_attempt, RequestData,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::{

@@ -28,7 +28,7 @@ case "$1" in
                     *) /bin/cat "${0%/*}/answer.json" ;;
                 esac
                 exit 0 ;;
-            *'design lookup fixture'*)
+            *'archive lookup fixture'*)
                 case "$input" in
                     *'Project design document excerpts (reference data):'*'Design detail 947'*)
                         case "$input" in
@@ -36,9 +36,9 @@ case "$1" in
                             *) echo '{"result":"{\"reply\":\"설계 확인 완료\",\"files\":[]}"}' ;;
                         esac ;;
                     *'Design detail 947'*) exit 2 ;;
-                    *'features/2'*)
+                    *'features/6'*)
                         echo lookup >> "$VIBE_FIXTURE_LOG"
-                        echo '{"result":"{\"vibe_read_documents\":[\"features/2\"]}"}' ;;
+                        echo '{"result":"{\"vibe_read_documents\":[\"features/6\"]}"}' ;;
                     *) exit 2 ;;
                 esac
                 exit 0 ;;

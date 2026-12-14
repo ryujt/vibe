@@ -140,9 +140,11 @@ async fn unknown_routes_and_invalid_requests() {
     .await
     .unwrap()
     .is_err());
-    assert!(ask(tmp.path(), None, "hello", &BTreeMap::new(), |_| {})
-        .await
-        .is_err());
+    assert!(
+        ask(tmp.path(), None, "hello", &mut Index::default(), |_| {})
+            .await
+            .is_err()
+    );
 }
 
 #[cfg(unix)]
@@ -182,7 +184,7 @@ async fn isolated_cli_client() {
         data.path(),
         None,
         "Synthetic local transport marker 7824",
-        &BTreeMap::new(),
+        &mut Index::transport_fixture(),
         |_| {},
     )
     .await
@@ -204,7 +206,7 @@ async fn isolated_cli_client() {
             data.path(),
             Some(project.path()),
             "Direct project execution fixture",
-            &BTreeMap::new(),
+            &mut Index::default(),
             |_| {},
         )
         .await
@@ -215,12 +217,12 @@ async fn isolated_cli_client() {
             project.path().join("background.sh"),
             "for i in $(seq 1 100); do if test -f release; then echo ok > survived; exit 0; fi; sleep 0.1; done\n",
         ).unwrap();
-        let sections = BTreeMap::new();
+        let mut sections = Index::default();
         let call = ask(
             data.path(),
             Some(project.path()),
             "Direct project execution fixture: background completion fixture",
-            &sections,
+            &mut sections,
             |_| {},
         );
         let result = tokio::time::timeout(std::time::Duration::from_secs(6), call)
@@ -251,4 +253,31 @@ fn installed_cli_wire() {
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+#[test]
+fn lookups_cannot_be_confused_with_document_answers() {
+    let lookup = r#"{"vibe_search_context":{"query":"출발"}}"#;
+    for query in [
+        lookup.to_owned(),
+        format!("```JSON\n{lookup}\n```"),
+        format!("```json\n{lookup}"),
+    ] {
+        assert!(lookup_request(&query).unwrap().is_some());
+    }
+    for bad in [
+        r#"{"vibe_read_context":"#,
+        r#"{"vibe_status":"조회"}"#,
+        r#"{"vibe_read_context":[],"reply":"완료"}"#,
+        r#"[{"vibe_read_context":[]}]"#,
+        r#"{"vibe_read_guide":[]}"#,
+    ] {
+        assert!(lookup_request(bad).is_err());
+    }
+    assert!(lookup_request(&format!("# 예제\n```json\n{lookup}\n```"))
+        .unwrap()
+        .is_none());
+    assert!(lookup_request(r#"{"reply":"완료","files":[]}"#)
+        .unwrap()
+        .is_none());
 }

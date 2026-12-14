@@ -204,6 +204,11 @@ fn parent(root: &Dir, name: &str, create: bool) -> R<Option<(Dir, String)>> {
             _ => return Err(format!("웹 파일 상위 경로가 실제 디렉터리가 아닙니다: {p}")),
         }
         dir = dir.open_dir(p).map_err(err)?;
+        match dir.symlink_metadata(".git") {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(err(e)),
+            Ok(_) => return Err(format!("별도 Git 프로젝트에는 저장할 수 없습니다: {name}")),
+        }
     }
     Err("잘못된 파일 이름입니다".into())
 }

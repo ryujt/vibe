@@ -405,7 +405,7 @@ function renderSmartContent(ctx, folder = "") {
 }
 
 async function documentScreen(ctx) {
-  const { base, chats, id, docs } = ctx;
+  const { base, chats, id } = ctx;
   const key = base + "/documents/" + encodeURIComponent(id);
   const doc = await api(key);
   if (!ctx.current()) return;
@@ -452,6 +452,10 @@ async function documentScreen(ctx) {
       preparing.delete(key);
       notice = { text: exists ? "문서에 반영했어요." : "첫 문서를 작성했어요." };
     } catch (error) {
+      if (!input && errorText(error).startsWith("무엇을 만들고 싶나요?")) {
+        preparing.add(key);
+        return;
+      }
       notice = { failed: true, text: error.status === 409 && /문서.*변경|충돌/.test(errorText(error)) ? errorText(error) + " 요청 초안을 보존했어요. 최신 본문을 확인하고 다시 요청하세요." : errorText(error) };
     } finally {
       pendingDocuments.delete(key);
@@ -465,20 +469,9 @@ async function documentScreen(ctx) {
   } else {
     $("#edit-doc").onclick = edit;
     const create = $("#create-doc");
-    if (create) create.onclick = () => action(create, $("#feedback"), "기존 요구사항 확인 중…", async () => {
-      if (docs.some(item => item.written)) return generate("프로젝트 설계 문서를 바탕으로 작성해 주세요.");
-      let requirement = "";
-      const ordered = [chatID, ...chats.map(chat => chat.id)].filter(Boolean);
-      for (const candidate of new Set(ordered)) {
-        if (requirement || !create.isConnected || !ctx.current()) break;
-        const messages = await api(base + "/chats/" + encodeURIComponent(candidate) + "/messages");
-        requirement = (messages || []).filter(m => m.role === "user").map(m => m.content).join("\n").slice(-8000);
-      }
-      if (!create.isConnected || !ctx.current()) return;
-      if (requirement) return generate("다음 요구사항을 바탕으로 문서를 작성해 주세요.\n" + requirement);
-      preparing.add(key);
-      refresh();
-    });
+    // Let the service inspect the whole project. An old message must never
+    // become a new instruction just because its room was opened last.
+    if (create) create.onclick = () => generate("");
     const update = $("#update-doc");
     if (update) update.onclick = () => generate("프로젝트의 현재 상태와 요구사항을 반영해 이 문서를 업데이트해 주세요.");
     bindComposer(key, generate);

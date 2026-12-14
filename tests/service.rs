@@ -283,7 +283,7 @@ async fn chat_and_document_edits_can_read_later_design_sections() {
         folder.join("docs/features.md"),
         format!(
             "{}\n## Acceptance criteria\nDesign detail 947",
-            "요구사항 ".repeat(1600)
+            "요구사항 ".repeat(5200)
         ),
     )
     .unwrap();
@@ -293,7 +293,7 @@ async fn chat_and_document_edits_can_read_later_design_sections() {
     let base = format!("projects/{}", project["id"].as_str().unwrap());
     let chats = app.get(&format!("{base}/chats")).await;
     let turns = format!("{base}/chats/{}/turns", chats[0]["id"].as_str().unwrap());
-    let request = "design lookup fixture";
+    let request = "archive lookup fixture";
     let reply = app.post(&turns, json!({"input":request})).await;
     assert_eq!(reply["content"], "설계 확인 완료");
     let edited = app
@@ -399,3 +399,6 @@ mod startup;
 
 #[path = "cases/git_history.rs"]
 mod git_history;
+
+#[path = "cases/project_context.rs"]
+mod project_context;

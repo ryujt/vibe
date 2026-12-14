@@ -2,6 +2,65 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires a macOS graphical session, Cocoa/WebKit, and Xcode Command Line Tools"]
+async fn create_document_uses_project_context_in_webkit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
+    let cli = root.join("bin/claude");
+    fs::rename(&cli, root.join("bin/claude-base")).unwrap();
+    fs::write(&cli, include_bytes!("../fixtures/context-claude.sh")).unwrap();
+    fs::set_permissions(cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let reader = webkit::compile(root).await;
+    let app = Service::start(root).await;
+    app.post("skills", json!({"agent":"claude"})).await;
+    let project = app.post("projects", json!({"name":"산책 계획"})).await;
+    let base = format!("projects/{}", project["id"].as_str().unwrap());
+    let doc = format!("{base}/documents/goal");
+    let script = "create-document-browser.js";
+    webkit::run(
+        root,
+        &reader,
+        script,
+        json!({"docRoute":format!("/{doc}"),"empty":true}),
+    )
+    .await;
+    assert!(
+        !root.join("calls").exists(),
+        "empty project invoked the CLI"
+    );
+    assert_eq!(app.get(&doc).await["revision"], "missing");
+
+    // Longer than the old 8,000-character client-side suffix.
+    let previous = format!("공원 출발 {} 호수 도착", "walking route ".repeat(600));
+    let reply = "산책로를 확인했습니다.";
+    let chats = app.get(&format!("{base}/chats")).await;
+    let turns = format!("{base}/chats/{}/turns", chats[0]["id"].as_str().unwrap());
+    let response = root.join("response.json");
+    fs::write(
+        &response,
+        json!({"result":json!({"reply":reply,"files":[]}).to_string()}).to_string(),
+    )
+    .unwrap();
+    app.post(&turns, json!({"input":previous})).await;
+    fs::write(&response, json!({"result":"# 공원과 호수"}).to_string()).unwrap();
+    webkit::run(
+        root,
+        &reader,
+        script,
+        json!({"docRoute":format!("/{doc}"),"empty":false}),
+    )
+    .await;
+    let instruction = "프로젝트의 현재 설계 문서와 대화 이력, 소스를 바탕으로 작성해 주세요.";
+    let prompt = fs::read_to_string(root.join("calls")).unwrap();
+    let body: Value = serde_json::from_str(prompt.lines().last().unwrap()).unwrap();
+    assert_eq!(body["request"], instruction);
+    assert_eq!(body["discussion"][0]["content"], previous);
+    assert_eq!(body["discussion"][1]["content"], reply);
+    assert_eq!(app.get(&doc).await["history"][0]["input"], instruction);
+}
+
+#[tokio::test]
+#[ignore = "requires a macOS graphical session, Cocoa/WebKit, and Xcode Command Line Tools"]
 async fn design_document_editor_in_webkit() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

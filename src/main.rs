@@ -1,5 +1,6 @@
 //! Vibe runs the Rust workspace service and the macOS workspace window in one process.
 mod agent;
+mod context;
 #[cfg(target_os = "macos")]
 mod desktop;
 mod git_binary;
