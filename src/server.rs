@@ -69,16 +69,52 @@ fn json_response(result: Result<Value>) -> Response {
         Err(e) => error(StatusCode::CONFLICT, e),
     }
 }
+#[derive(Clone)]
+struct MarkNonce(String);
+
+// Keep the raw file endpoint script-free. Only the interactive preview
+// includes trusted marking code, authorized by a fresh response nonce.
+fn marked_preview(source: &str) -> Response {
+    let nonce = crate::token();
+    let script = concat!(
+        include_str!("../web/mark-layer.js"),
+        "\n;\n",
+        include_str!("../web/mark-frame.js")
+    );
+    let source = source.trim_start();
+    let source = if source
+        .get(..15)
+        .is_some_and(|s| s.eq_ignore_ascii_case("<!doctype html>"))
+    {
+        &source[15..]
+    } else {
+        source
+    };
+    let html = format!(r#"<!doctype html><script nonce="{nonce}">{script}</script>{source}"#);
+    let mut response = axum::response::Html(html).into_response();
+    response.extensions_mut().insert(MarkNonce(nonce));
+    response
+}
+
 async fn entry(State(app): State<Arc<App>>, req: Request) -> Response {
     let path = req.uri().path();
     let policy = if path == "/smartmd/diagram-frame.html" {
         "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts"
+    } else if path.starts_with("/api/projects/") && path.ends_with("/screen-preview") {
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox"
     } else if path.starts_with("/api/projects/") && path.ends_with("/image") {
         "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox"
     } else {
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     };
     let mut res = guard(app, req).await;
+    let marked_policy;
+    let policy = if let Some(MarkNonce(nonce)) = res.extensions_mut().remove::<MarkNonce>() {
+        marked_policy = format!("default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts");
+        marked_policy.as_str()
+    } else {
+        policy
+    };
     let h = res.headers_mut();
     for (k, v) in [
         ("cache-control", "no-store"),
@@ -173,6 +209,33 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
     let parts: Vec<_> = path[5..].split('/').collect();
     if !parts.iter().all(|p| valid_key(p)) {
         return error(StatusCode::BAD_REQUEST, "잘못된 API 경로입니다.");
+    }
+    if let ["projects", id, "documents", "screens", revision, index, "screen-preview"] =
+        parts.as_slice()
+    {
+        if method != Method::GET {
+            return StatusCode::METHOD_NOT_ALLOWED.into_response();
+        }
+        let Ok(doc) = workspace::read_document(&app.data, id, "screens") else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        if doc["revision"] != *revision {
+            return (
+                StatusCode::CONFLICT,
+                "화면이 변경되었습니다. 다시 열어 주세요.",
+            )
+                .into_response();
+        }
+        let source = doc["content"].as_str().unwrap_or_default();
+        let screen = index
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| crate::screens::blocks(source).ok()?.into_iter().nth(n));
+        return match screen {
+            Some(item) if req.uri().query() == Some("marks") => marked_preview(&source[item.html]),
+            Some(item) => axum::response::Html(source[item.html].to_owned()).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        };
     }
     if let ["projects", id, "image"] = parts.as_slice() {
         if method != Method::GET {
@@ -388,6 +451,9 @@ async fn project_work(
             body["name"].as_str().unwrap_or(""),
             request.attempt(),
         ),
+        ("PUT", ["projects", _, "documents", "screens"]) if body.get("screen").is_some() => {
+            workspace::save_screen(&app.data, id, &body, request.attempt())
+        }
         ("PUT", ["projects", _, "documents", doc]) => workspace::save_document_edit(
             &app.data,
             id,

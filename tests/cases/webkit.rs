@@ -25,7 +25,7 @@ pub(super) async fn compile(root: &Path) -> PathBuf {
     reader
 }
 
-pub(super) async fn run(root: &Path, reader: &Path, script: &str, arguments: Value) {
+pub(super) async fn run(root: &Path, reader: &Path, script: &str, mut arguments: Value) {
     // A second invocation obtains a new single-use grant for an empty browser session.
     let activated = Command::new(env!("CARGO_BIN_EXE_vibe"))
         .env_clear()
@@ -42,6 +42,10 @@ pub(super) async fn run(root: &Path, reader: &Path, script: &str, arguments: Val
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(script);
+    if arguments["testMarks"] == true {
+        arguments["frameScript"] =
+            json!(fs::read_to_string(fixture.with_file_name("marks-frame.js")).unwrap());
+    }
     let check = Command::new(reader)
         .arg(fixture)
         .arg(url)

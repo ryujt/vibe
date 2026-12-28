@@ -1,6 +1,7 @@
 //! Request-local evidence. No model-supplied path is ever opened. A lookup
 //! resolves only against the same snapshot that supplied the initial request.
-use crate::{history, site, workspace, Result};
+mod design;
+use crate::{history, screens, site, workspace, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -160,7 +161,7 @@ impl Index {
 
     // Offer direct links to likely matches even when a provider elects to
     // answer in one round. These snippets never count as reading a file.
-    fn relevant(&self, terms: &[String]) -> Vec<Value> {
+    fn relevant(&self, terms: &[String], history_only: bool) -> Vec<Value> {
         let mut hits = Vec::new();
         if terms.is_empty() {
             return hits;
@@ -168,6 +169,9 @@ impl Index {
         let mut budget = 6_000;
         for key in &self.order {
             let entry = &self.entries[key];
+            if history_only && matches!(entry.kind, "source" | "document") {
+                continue;
+            }
             let text = entry.text.to_ascii_lowercase();
             let Some(offset) = terms.iter().find_map(|term| text.find(term)) else {
                 continue;
@@ -187,9 +191,13 @@ impl Index {
 
 impl Entry {
     fn snippet(&self, key: &str, part: usize, offset: usize) -> Value {
-        let start = prefix(&self.text, offset.saturating_sub(96)).len();
+        self.excerpt(key, part, offset, 96, 480)
+    }
+
+    fn excerpt(&self, key: &str, part: usize, offset: usize, before: usize, size: usize) -> Value {
+        let start = prefix(&self.text, offset.saturating_sub(before)).len();
         json!({"id":format!("{key}/{part}"), "kind":self.kind, "metadata":self.meta,
-            "part":part, "parts":self.parts.len(), "snippet":prefix(&self.text[start..],480)})
+            "part":part, "parts":self.parts.len(), "snippet":prefix(&self.text[start..],size)})
     }
 }
 
@@ -197,11 +205,20 @@ pub struct Prepared {
     pub body: Value,
     pub index: Index,
     pub snapshot: site::Snapshot,
+    pub screen_task: Option<screens::Task>,
 }
 
 pub enum Purpose {
-    Chat { room: String, full_access: bool },
-    Document { id: String, revision: String },
+    Chat {
+        room: String,
+        full_access: bool,
+    },
+    Document {
+        id: String,
+        revision: String,
+        screen: Option<String>,
+        selected_text: String,
+    },
 }
 
 // Account for JSON escaping and metadata in the inline budgets.
@@ -360,36 +377,65 @@ fn build(data: &Path, project: &str, input: &str, purpose: &Purpose) -> Result<P
     } = workspace::request_data(data, project)?;
     let mut index = Index::default();
     let mut body = json!({"request":input});
-    let (active, full_access, document_key, chat_key) = match purpose {
+    let mut screen_task = None;
+    let mut snapshot = site::Snapshot::new();
+    let (active, document_key, chat_key) = match purpose {
         Purpose::Chat { room, full_access } => {
             body["currentChat"] = json!(room);
-            (
-                Some(room.as_str()),
-                *full_access,
-                "documents",
-                "conversation",
-            )
+            if !full_access {
+                snapshot = site::source_snapshot(&root)?;
+                body["files"] = sources(&mut index, &snapshot, &history::context_sources(&dir)?);
+            }
+            (Some(room.as_str()), "documents", "conversation")
         }
-        Purpose::Document { id, revision } => {
+        Purpose::Document {
+            id,
+            revision,
+            screen,
+            ..
+        } => {
+            let mut paths = history::context_sources(&dir)?;
+            for key in docs.keys() {
+                paths.remove(&format!("docs/{key}.md"));
+            }
             let mut doc = docs.remove(id.as_str()).ok_or(workspace::MISSING)?;
             if doc["revision"] != revision.as_str() {
                 return Err("문서가 변경되었습니다. 최신 본문을 확인해 주세요.".into());
             }
-            if doc["content"].as_str().unwrap_or_default().len() > 100_000 {
+            body["document"] = doc["content"].take();
+            if id == "screens" {
+                screen_task = Some(screens::Task::prepare(
+                    screen.as_deref(),
+                    &mut body,
+                    |i, name, html| {
+                        index.insert(
+                            "document",
+                            format!("screen/{}", i + 1),
+                            json!({"screen": name}),
+                            html.to_owned(),
+                        );
+                    },
+                )?);
+            }
+            if body["document"].as_str().unwrap_or_default().len() > 100_000 {
                 return Err("문서가 에이전트 입력 범위를 초과합니다.".into());
             }
-            body["document"] = doc["content"].take();
             body["documentName"] = doc["name"].take();
             body["documentId"] = json!(id);
-            (None, false, "relatedDocuments", "discussion")
+            paths.retain(|path| !path.starts_with("docs/screens/") && design::eligible(path));
+            let files = site::reference_snapshot(&root, &paths)?;
+            body["files"] = sources(&mut index, &files, &paths);
+            design::index_references(&mut index, files);
+            (None, "relatedDocuments", "discussion")
         }
     };
-    let mut snapshot = site::Snapshot::new();
-    if !full_access {
-        snapshot = site::source_snapshot(&root)?;
-        body["files"] = sources(&mut index, &snapshot, &history::context_sources(&dir)?);
-    }
     body[document_key] = documents(&mut index, docs);
+    if let Purpose::Document {
+        id, selected_text, ..
+    } = purpose
+    {
+        body["designReferences"] = design::references(&index, id, &body, selected_text);
+    }
     if input.is_empty()
         && messages.is_empty()
         && edits.is_empty()
@@ -440,7 +486,7 @@ fn build(data: &Path, project: &str, input: &str, purpose: &Purpose) -> Result<P
         *counts.entry(entry.kind).or_insert(0usize) += 1;
     }
     body["additionalRecords"] = json!(counts);
-    let highlights = index.relevant(&terms);
+    let highlights = index.relevant(&terms, matches!(purpose, Purpose::Document { .. }));
     if !highlights.is_empty() {
         body["matches"] = Value::Array(highlights);
     }
@@ -448,6 +494,7 @@ fn build(data: &Path, project: &str, input: &str, purpose: &Purpose) -> Result<P
         body,
         index,
         snapshot,
+        screen_task,
     })
 }
 

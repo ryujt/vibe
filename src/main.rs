@@ -7,6 +7,7 @@ mod git_binary;
 mod history;
 mod jobs;
 mod project_request;
+mod screens;
 mod server;
 mod site;
 mod turns;

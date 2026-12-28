@@ -25,6 +25,7 @@ base64 = "0.22"
 cap-std = "3"
 mime_guess = "2"
 chrono = { version = "0.4", features = ["serde"] }
+unicode-normalization = "0.1"
 
 [build-dependencies]
 cc = "1"

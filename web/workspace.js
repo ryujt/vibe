@@ -1,4 +1,6 @@
 import { $, action, api, esc, errorText, link, mount, post, refresh, status } from "./ui.js";
+import { bindTools, clearTools, toolsMarkup, toolsPayload, toolsVersion } from "./composer-tools.js";
+import { screenDesign, screenPath } from "./screen-design.js";
 import { editDocument, hasDocumentEdit } from "./document-editor.js";
 
 const drafts = new Map();
@@ -10,7 +12,7 @@ const preparing = new Set();
 const pendingDocuments = new Map();
 let preferredSidebarWidth;
 
-const composer = (label, hint, disabled = false) => `<form id="composer" class="composer"><textarea name="input" required rows="1" aria-label="${label}" placeholder="${hint}" ${disabled ? "disabled" : ""}></textarea><div class="row"><button class="primary" ${disabled ? "disabled" : ""}>보내기 ↑</button></div></form>`;
+const composer = (label, hint, disabled = false) => `<form id="composer" class="composer">${toolsMarkup(disabled)}<textarea name="input" required rows="1" aria-label="${label}" placeholder="${hint}" ${disabled ? "disabled" : ""}></textarea><div class="row"><button type="submit" class="primary" ${disabled ? "disabled" : ""}>보내기 ↑</button></div></form>`;
 const written = doc => Boolean(doc.content.trim());
 const feedback = '<div class="feedback plain" id="feedback" role="status"></div>';
 const chip = text => `<button type="button" data-fill="${esc(text)}">${esc(text)}</button>`;
@@ -18,9 +20,18 @@ const suggestions = buttons => `<section class="actions" aria-label="다음에 �
 
 function shell(ctx, content, title) {
   const { base, project, chats, docs, section, id, agent } = ctx;
-  const activeLink = (label, path, selected) => `<a href="#${esc(path)}"${selected ? ' class="active" aria-current="page"' : ""}>${esc(label)}</a>`;
+  const activeLink = (label, path, selected, title = "") => `<a href="#${esc(path)}"${title ? ` title="${esc(title)}"` : ""}${selected ? ' class="active" aria-current="page"' : ""}>${esc(label)}</a>`;
   const history = chats.map(chat => activeLink(chat.name || "새 채팅", base + "/chats/" + encodeURIComponent(chat.id), section === "chats" && id === chat.id)).join("");
-  const documentLinks = entries => entries.map(doc => activeLink(doc.name + (doc.written ? "" : " · 비어 있음"), base + "/documents/" + doc.id, section === "documents" && doc.id === id)).join("");
+  const documentLinks = entries => entries.map(doc => {
+    const path = base + "/documents/" + doc.id;
+    const active = section === "documents" && doc.id === id;
+    const files = doc.screenFiles || [];
+    const selected = ctx.file || files[0];
+    const parent = activeLink(doc.name + (doc.written ? "" : " · 비어 있음"), path, active && !files.includes(selected));
+    if (!files.length) return parent;
+    const children = files.map(file => activeLink(file, screenPath(path, file), active && file === selected, file)).join("");
+    return `${parent}<nav class="screen-files" aria-label="화면 파일">${children}</nav>`;
+  }).join("");
   const tree = documentLinks(docs.filter(doc => !doc.legacy));
   const legacy = docs.filter(doc => doc.legacy);
   const archive = legacy.length ? `<details${legacy.some(doc => doc.id === id) ? " open" : ""}><summary>기존 문서</summary>${documentLinks(legacy)}</details>` : "";
@@ -31,6 +42,7 @@ function shell(ctx, content, title) {
   <div class="sidebar-resizer" role="separator" tabindex="0" aria-label="사이드바 너비" aria-orientation="vertical" aria-controls="sidebar"></div>
   <main class="workspace"><div class="top"><button type="button" id="menu" class="mobile-menu" aria-controls="sidebar" aria-expanded="false">메뉴</button><span>${esc(project.name)}　/　${sectionTitle}</span></div><div class="reading">${content}</div></main></div>`);
   bindSidebarResize(ctx.signal);
+  $(".screen-files .active")?.scrollIntoView({ block: "nearest" });
   $("#menu").onclick = event => {
     const open = $(".shell").classList.toggle("open");
     event.currentTarget.setAttribute("aria-expanded", String(open));
@@ -45,10 +57,11 @@ function bindSidebarResize(signal) {
   const shell = $(".shell");
   const handle = $(".sidebar-resizer");
   const minimum = 144;
+  const preferredMinimum = $(".screen-files") ? 224 : minimum;
   const maximum = () => Math.min(480, Math.floor(shell.clientWidth / 2));
   const clamp = width => Math.max(minimum, Math.min(maximum(), Math.round(width)));
   function update() {
-    const width = clamp(preferredSidebarWidth ?? Math.min(shell.clientWidth * 0.15, 252));
+    const width = clamp(preferredSidebarWidth ?? Math.max(preferredMinimum, Math.min(shell.clientWidth * 0.15, 252)));
     shell.style.setProperty("--sidebar-width", width + "px");
     handle.setAttribute("aria-valuenow", width);
     handle.setAttribute("aria-valuetext", width + "픽셀");
@@ -103,7 +116,7 @@ function bindChatFileDrop() {
     if (field.disabled) return;
     const files = Array.from(event.dataTransfer.files);
     const handler = window.webkit?.messageHandlers?.vibeDroppedPaths;
-    const button = form.querySelector("button");
+    const button = form.querySelector("button[type=submit]");
     if (button.disabled) return;
     button.disabled = true;
     try {
@@ -128,7 +141,7 @@ function bindChatFileDrop() {
     }
   };
 }
-function bindComposer(key, submit) {
+function bindComposer(key, submit, signal, revision) {
   const form = $("#composer");
   const field = form?.elements.input;
   if (!field || field.disabled) return;
@@ -138,17 +151,26 @@ function bindComposer(key, submit) {
   }
   field.value = drafts.get(key) || "";
   resize();
+  let width = form.clientWidth;
+  const observer = new ResizeObserver(() => {
+    if (width === form.clientWidth) return;
+    width = form.clientWidth;
+    resize();
+  });
+  observer.observe(form);
+  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   field.oninput = () => {
     drafts.set(key, field.value);
     resize();
   };
+  const canSubmit = bindTools(form, key, signal, revision);
   let compositionEnded = -Infinity;
   field.oncompositionend = () => { compositionEnded = performance.now(); };
   field.onkeydown = event => {
     if (event.key !== "Enter" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
         event.isComposing || event.keyCode === 229 || performance.now() - compositionEnded < 30) return;
     event.preventDefault();
-    if (!event.repeat) form.querySelector("button").click();
+    if (!event.repeat) form.querySelector("button[type=submit]").click();
   };
   document.querySelectorAll("[data-fill]").forEach(button => {
     button.onclick = () => {
@@ -160,7 +182,7 @@ function bindComposer(key, submit) {
   form.onsubmit = event => {
     event.preventDefault();
     const input = field.value.trim();
-    if (input && !form.querySelector("button").disabled) submit(input);
+    if (input && !form.querySelector("button[type=submit]").disabled && canSubmit(input)) submit(input);
   };
 }
 function publish(key, notice) {
@@ -175,15 +197,17 @@ async function sendTurn(key, input) {
   if (turns.has(key)) return;
   const controller = new AbortController();
   const previous = retryRequests.get(key);
-  const requestId = previous?.input === input ? previous.requestId : crypto.randomUUID();
-  retryRequests.set(key, { input, requestId });
+  const version = toolsVersion(key);
+  const requestId = previous?.input === input && previous.version === version ? previous.requestId : crypto.randomUUID();
+  retryRequests.set(key, { input, version, requestId });
   turns.set(key, { controller, input, id: requestId, started: Date.now() });
   drafts.delete(key);
   notices.delete(key);
   refresh();
   let notice;
   try {
-    await post(key + "/turns", { input, requestId }, controller.signal);
+    await post(key + "/turns", { input, requestId, ...toolsPayload(key) }, controller.signal);
+    clearTools(key);
     retryRequests.delete(key);
     notice = { text: "" };
   } catch (error) {
@@ -363,7 +387,7 @@ async function chatScreen(ctx) {
   shell(ctx, `<div class="chat-history"><header><h1>${esc(chat.name || "새 채팅")}</h1></header><section class="dialogue" aria-label="대화 내용">${thread || (turn ? "" : '<div class="card"><h2>무엇을 만들고 싶나요?</h2><p class="mute">사용할 사람과 필요한 기능을 한 문장으로 알려주세요.</p></div>')}</section>${waiting}
   ${feedback}${failedDraft}${turn ? "" : suggestions(prompts)}</div>${composer("프로젝트에 보낼 메시지", "메시지를 입력하거나 파일을 여기에 놓으세요.", Boolean(turn))}`, chat.name || "새 채팅");
   const rendered = renderSmartContent(ctx);
-  bindComposer(key, input => sendTurn(key, input));
+  bindComposer(key, input => sendTurn(key, input), ctx.signal);
   bindChatFileDrop();
   if (turn) {
     $("#cancel").onclick = event => action(event.currentTarget, $("#feedback"), "작업 취소 요청 중…", async () => {
@@ -407,8 +431,14 @@ function renderSmartContent(ctx, folder = "") {
 async function documentScreen(ctx) {
   const { base, chats, id } = ctx;
   const key = base + "/documents/" + encodeURIComponent(id);
-  const doc = await api(key);
+  let doc = await api(key);
   if (!ctx.current()) return;
+  if (doc.legacyScreens) {
+    // Migrate through the normal versioned save and keep the original Markdown.
+    doc = await api(key, { method: "PUT", data: { revision: doc.revision, content: doc.content, requestId: crypto.randomUUID() } });
+    if (!ctx.current()) return;
+  }
+  const view = id === "screens" && ctx.file ? screenPath(key, ctx.file) : key;
   const name = doc.name;
   const exists = written(doc);
   const ask = preparing.has(key);
@@ -425,32 +455,25 @@ async function documentScreen(ctx) {
     shell(ctx, "", name);
     return edit();
   }
-  const chatID = rememberedChat.get(base) || chats[0]?.id;
-  const back = chatID ? base + "/chats/" + encodeURIComponent(chatID) : base;
-  const body = exists ? `<article class="paper"><small>개정 ${esc(doc.revision.slice(0, 12))}</small>${smartContent(doc.content)}</article>` :
-    ask ? '<div class="notice">무엇을 만들까요? 누가 어떤 상황에서 쓸지 알려주시면 첫 문서를 작성할게요.</div>' :
-      `<div class="notice stack"><strong>아직 작성된 내용이 없어요</strong><p>이 문서를 생성할까요?</p><div class="row"><button class="primary" id="create-doc">문서 생성</button>${link("돌아가기", back)}</div></div>`;
   const records = (doc.history || []).map(entry => `<li><p class="plain">${esc(entry.input)}</p><small>${esc(({ saved: "저장됨", unchanged: "변경 없음", conflict: "충돌" })[entry.status] || entry.status)} · 개정 ${esc(entry.revision?.slice(0, 12))}</small></li>`).join("");
   const history = records ? `<details class="card"><summary>문서 요청 이력</summary><ol>${records}</ol></details>` : "";
   const candidate = doc.draft ? `<details class="card"><summary>충돌로 보존된 문서 초안</summary><small>기준 개정 ${esc(doc.draftRevision?.slice(0, 12))}</small>
     <details><summary>초안 원문 보기</summary><pre class="plain"><code>${esc(doc.draft)}</code></pre></details>${smartContent(doc.draft)}</details>` : "";
-  const controls = exists ? '<button id="update-doc">업데이트</button><button id="edit-doc">수정</button>' : '<button id="edit-doc">직접 작성</button>';
-  shell(ctx, `<div class="document-content"><header><h1>${esc(name)}</h1><div class="row">${controls}</div></header>${body}${candidate}${history}${busy ? progressPanel() : ""}${feedback}
-  ${exists && !busy ? suggestions(chip("첫 화면의 표시 항목을 더 자세히 써 주세요") + chip("수정할 내용을 함께 확인해 주세요")) : ""}</div>
-  ${composer("문서에 보낼 메시지", exists ? "이 문서에서 수정할 내용을 적으세요." : "문서에 담을 내용을 적으세요.", busy)}`, name);
-  renderSmartContent(ctx, "docs");
-  const generate = async input => {
+  const generate = async (input, { screen, draftKey = key, onSuccess } = {}) => {
     if (!ctx.current() || pendingDocuments.has(key)) return;
     const requestId = crypto.randomUUID();
     pendingDocuments.set(key, { id: requestId, started: Date.now() });
-    notices.delete(key);
+    notices.delete(view);
     refresh();
     let notice;
+    let target = view;
     try {
-      await post(key + "/generate", { input, revision: doc.revision, requestId });
-      drafts.delete(key);
+      const saved = await post(key + "/generate", { input, screen, revision: doc.revision, requestId, ...toolsPayload(draftKey) });
+      clearTools(draftKey);
+      drafts.delete(draftKey);
       preparing.delete(key);
-      notice = { text: exists ? "문서에 반영했어요." : "첫 문서를 작성했어요." };
+      if (screen === "") target = screenPath(key, saved.screenFiles.at(-1));
+      notice = { text: onSuccess ? onSuccess(saved) : exists ? "문서에 반영했어요." : "첫 문서를 작성했어요." };
     } catch (error) {
       if (!input && errorText(error).startsWith("무엇을 만들고 싶나요?")) {
         preparing.add(key);
@@ -459,9 +482,40 @@ async function documentScreen(ctx) {
       notice = { failed: true, text: error.status === 409 && /문서.*변경|충돌/.test(errorText(error)) ? errorText(error) + " 요청 초안을 보존했어요. 최신 본문을 확인하고 다시 요청하세요." : errorText(error) };
     } finally {
       pendingDocuments.delete(key);
-      publish(key, notice);
+      if (target !== view && location.hash === "#" + view) window.history.replaceState(null, "", "#" + target);
+      publish(target, notice);
+      // A sibling can be open while the shared document request finishes.
+      if (id === "screens" && location.hash !== "#" + target &&
+          (location.hash === "#" + key || location.hash.startsWith("#" + key + "/"))) refresh();
     }
   };
+  // Don't discard an unsent instruction when the header action is used.
+  const generateDefault = fallback => {
+    const form = $("#composer");
+    if (form.elements.input.value.trim()) form.requestSubmit();
+    else generate(fallback);
+  };
+  if (id === "screens") {
+    const entry = ctx.docs.find(item => item.id === id);
+    entry.screenFiles = doc.screenFiles;
+    shell(ctx, "", name);
+    screenDesign({ key, view, file: ctx.file, doc, ask, busy, generate, generateDefault, composer,
+      bindComposer: (draftKey, submit, revision) => bindComposer(draftKey, submit, ctx.signal, revision),
+      records: candidate + history, progress: busy ? progressPanel() : "", feedback });
+    if (busy) monitorProgress(ctx, null, pendingDocuments.get(key));
+    showNotice(view);
+    return;
+  }
+  const chatID = rememberedChat.get(base) || chats[0]?.id;
+  const back = chatID ? base + "/chats/" + encodeURIComponent(chatID) : base;
+  const body = exists ? `<article class="paper"><small>개정 ${esc(doc.revision.slice(0, 12))}</small>${smartContent(doc.content)}</article>` :
+    ask ? '<div class="notice">무엇을 만들까요? 누가 어떤 상황에서 쓸지 알려주시면 첫 문서를 작성할게요.</div>' :
+      `<div class="notice stack"><strong>아직 작성된 내용이 없어요</strong><p>이 문서를 생성할까요?</p><div class="row"><button class="primary" id="create-doc">문서 생성</button>${link("돌아가기", back)}</div></div>`;
+  const controls = exists ? '<button id="update-doc">업데이트</button><button id="edit-doc">수정</button>' : '<button id="edit-doc">직접 작성</button>';
+  shell(ctx, `<div class="document-content"><header><h1>${esc(name)}</h1><div class="row">${controls}</div></header>${body}${candidate}${history}${busy ? progressPanel() : ""}${feedback}
+  ${exists && !busy ? suggestions(chip("첫 화면의 표시 항목을 더 자세히 써 주세요") + chip("수정할 내용을 함께 확인해 주세요")) : ""}</div>
+  ${composer("문서에 보낼 메시지", exists ? "이 문서에서 수정할 내용을 적으세요." : "문서에 담을 내용을 적으세요.", busy)}`, name);
+  renderSmartContent(ctx, "docs");
   if (busy) {
     monitorProgress(ctx, null, pendingDocuments.get(key));
     $("#progress-log").scrollIntoView({ block: "nearest" });
@@ -471,10 +525,10 @@ async function documentScreen(ctx) {
     const create = $("#create-doc");
     // Let the service inspect the whole project. An old message must never
     // become a new instruction just because its room was opened last.
-    if (create) create.onclick = () => generate("");
+    if (create) create.onclick = () => generateDefault("");
     const update = $("#update-doc");
-    if (update) update.onclick = () => generate("프로젝트의 현재 상태와 요구사항을 반영해 이 문서를 업데이트해 주세요.");
-    bindComposer(key, generate);
+    if (update) update.onclick = () => generateDefault("프로젝트의 현재 상태와 요구사항을 반영해 이 문서를 업데이트해 주세요.");
+    bindComposer(key, generate, ctx.signal, doc.revision);
   }
   showNotice(key);
 }

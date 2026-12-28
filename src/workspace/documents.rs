@@ -1,3 +1,4 @@
+mod screen_files;
 use super::*;
 use cap_std::fs::{FileType, OpenOptions};
 use sha2::{Digest, Sha256};
@@ -26,6 +27,7 @@ pub const DESIGN_DOCUMENTS: &[(&str, &str)] = &[
     ("events", "이벤트 목록"),
     ("navigation", "네비게이션 다이어그램"),
     ("jobflow", "Job Flow"),
+    ("screens", "화면 설계"),
 ];
 const LEGACY_DOCUMENTS: &[(&str, &str)] = &[
     ("requirements", "요구사항"),
@@ -62,8 +64,15 @@ fn folder(dir: &Dir, create: bool) -> R<Option<Dir>> {
     dir.open_dir("docs").map(Some).map_err(err)
 }
 fn contents(dir: Option<&Dir>, id: &str) -> R<Value> {
+    load_document(dir, id, false)
+}
+
+fn load_document(dir: Option<&Dir>, id: &str, names_only: bool) -> R<Value> {
     let mut doc = json!({"id":id,"name":name(id)?,"content":"","revision":"missing"});
     let Some(dir) = dir else { return Ok(doc) };
+    if id == "screens" && screen_files::read(dir, &mut doc, names_only)? {
+        return Ok(doc);
+    }
     let file = format!("{id}.md");
     let Some(kind) = kind(dir, &file)? else {
         return Ok(doc);
@@ -82,6 +91,11 @@ fn contents(dir: Option<&Dir>, id: &str) -> R<Value> {
     }
     doc["revision"] = json!(hash(&b));
     doc["content"] = json!(String::from_utf8(b).map_err(err)?);
+    if id == "screens" {
+        if let Err(message) = screen_files::legacy(&mut doc) {
+            doc["screenError"] = json!(message);
+        }
+    }
     Ok(doc)
 }
 fn reconcile(c: &mut Catalog, i: usize, doc: &mut Value, display: bool) -> bool {
@@ -109,6 +123,22 @@ fn reconcile(c: &mut Catalog, i: usize, doc: &mut Value, display: bool) -> bool 
     if !display {
         return changed;
     }
+    if doc["id"] == "screens" {
+        let source = doc["content"].as_str().unwrap_or_default();
+        match crate::screens::blocks(source) {
+            Ok(items) => {
+                // Draft marks belong to one file. A sibling edit must not
+                // invalidate them, even though saves use the shared revision.
+                let revisions = items
+                    .iter()
+                    .map(|s| hash(source[s.html.clone()].as_bytes()))
+                    .collect::<Vec<_>>();
+                doc["screens"] = json!(items.iter().map(|s| s.name).collect::<Vec<_>>());
+                doc["screenRevisions"] = json!(revisions);
+            }
+            Err(message) => doc["screenError"] = json!(message),
+        }
+    }
     let history: Vec<_> = c.projects[i]
         .revisions
         .iter()
@@ -129,7 +159,7 @@ pub(super) fn list_documents(data: &Path, id: &str) -> R<Value> {
     let dir = folder(&root, false)?;
     let mut items = Vec::new();
     for (key, title) in document_types() {
-        let doc = contents(dir.as_ref(), key)?;
+        let mut doc = load_document(dir.as_ref(), key, true)?;
         let legacy = LEGACY_DOCUMENTS.iter().any(|(old, _)| *old == key);
         if legacy
             && doc["revision"] == "missing"
@@ -137,8 +167,15 @@ pub(super) fn list_documents(data: &Path, id: &str) -> R<Value> {
         {
             continue;
         }
-        let written = !doc["content"].as_str().unwrap_or("").trim().is_empty();
-        items.push(json!({"id":key,"name":title,"written":written,"legacy":legacy}));
+        let written = !doc["content"].as_str().unwrap_or("").trim().is_empty()
+            || doc["screenFiles"]
+                .as_array()
+                .is_some_and(|files| !files.is_empty());
+        let mut item = json!({"id":key,"name":title,"written":written,"legacy":legacy});
+        if written && key == "screens" {
+            item["screenFiles"] = doc["screenFiles"].take();
+        }
+        items.push(item);
     }
     Ok(json!(items))
 }
@@ -246,6 +283,31 @@ pub fn saved_document_attempt(
         None => Ok(None),
     }
 }
+pub fn save_screen(data: &Path, id: &str, body: &Value, attempt: &str) -> R<Value> {
+    let revision = body["revision"].as_str().ok_or(INVALID)?;
+    let mut doc = read_document(data, id, "screens")?;
+    if doc["revision"] != revision {
+        return Err(CONFLICT.into());
+    }
+    let screen = body["screen"].as_str().ok_or(INVALID)?;
+    let mut input = json!({"document":doc["content"].take()});
+    let task = crate::screens::Task::prepare(Some(screen), &mut input, |_, _, _| {})?;
+    let html = body["content"].as_str().ok_or(INVALID)?;
+    let new;
+    let answer = if screen.is_empty() {
+        let name = body["name"].as_str().ok_or(INVALID)?.trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err("화면 이름을 입력해 주세요.".into());
+        }
+        new = format!("## {name}\n```html\n{html}\n```");
+        &new
+    } else {
+        html
+    };
+    let (content, _) = task.apply(answer, "")?;
+    save_document_edit(data, id, "screens", &content, revision, "", Some(attempt))
+}
+
 pub fn save_document_edit(
     data: &Path,
     id: &str,
@@ -269,9 +331,17 @@ pub fn save_document_edit(
     if reconcile(&mut c, i, &mut doc, true) {
         save_json(&path, &c)?
     }
+    let plan = if doc_id == "screens" && doc["revision"] == revision {
+        Some(screen_files::Plan::new(&doc, content)?)
+    } else {
+        None
+    };
+    let after = plan
+        .as_ref()
+        .map_or_else(|| hash(content.as_bytes()), |p| p.after.clone());
     let status = if doc["revision"] != revision {
         "conflict"
-    } else if doc["content"] == content {
+    } else if doc["revision"] == after {
         "unchanged"
     } else {
         "pending"
@@ -279,7 +349,6 @@ pub fn save_document_edit(
     if status == "unchanged" && input.is_empty() && attempt.is_none() {
         return Ok(doc);
     }
-    let after = hash(content.as_bytes());
     let e = Edit {
         attempt: attempt.map(str::to_owned),
         input: input.into(),
@@ -307,8 +376,40 @@ pub fn save_document_edit(
         Some(d) => d,
         None => folder(&root, true)?.ok_or(LOCATION)?,
     };
+    if let Some(plan) = plan {
+        plan.save(&dir, revision)?;
+        doc = contents(Some(&dir), doc_id)?;
+        if doc["revision"] != after {
+            return Err(CONFLICT.into());
+        }
+    } else {
+        write_atomic(
+            &dir,
+            &format!("{doc_id}.md"),
+            content,
+            revision == "missing",
+            || {
+                if contents(Some(&dir), doc_id)?["revision"] != revision {
+                    return Err(CONFLICT.to_owned());
+                }
+                Ok(())
+            },
+        )?;
+        doc = json!({"id":doc_id,"name":self::name(doc_id)?,"content":content,"revision":after});
+    }
+    reconcile(&mut c, i, &mut doc, true);
+    save_json(&path, &c)?;
+    Ok(doc)
+}
+
+fn write_atomic(
+    dir: &Dir,
+    name: &str,
+    content: &str,
+    create: bool,
+    check: impl FnOnce() -> R<()>,
+) -> R<()> {
     let temp = format!(".vibe-{}.tmp", uuid());
-    let name = format!("{doc_id}.md");
     let mut opts = OpenOptions::new();
     opts.create_new(true).write(true);
     #[cfg(unix)]
@@ -318,27 +419,25 @@ pub fn save_document_edit(
     }
     let mut f = dir.open_with(&temp, &opts).map_err(err)?;
     let result = (|| {
-        if let Ok(meta) = dir.metadata(&name) {
+        if !create {
+            let meta = dir.symlink_metadata(name).map_err(err)?;
+            if !meta.is_file() {
+                return Err(CONFLICT.into());
+            }
             f.set_permissions(meta.permissions()).map_err(err)?;
         }
         f.write_all(content.as_bytes())
             .and_then(|_| f.sync_all())
             .map_err(err)?;
-        if contents(Some(&dir), doc_id)?["revision"] != revision {
-            return Err(CONFLICT.to_owned());
-        }
-        if revision == "missing" {
-            dir.hard_link(&temp, &dir, &name).map_err(err)?
+        check()?;
+        if create {
+            dir.hard_link(&temp, dir, name).map_err(err)?
         } else {
-            dir.rename(&temp, &dir, &name).map_err(err)?
+            dir.rename(&temp, dir, name).map_err(err)?
         }
         Ok(())
     })();
     drop(f);
     let _ = dir.remove_file(&temp);
-    result?;
-    doc = json!({"id":doc_id,"name":self::name(doc_id)?,"content":content,"revision":after});
-    reconcile(&mut c, i, &mut doc, true);
-    save_json(&path, &c)?;
-    Ok(doc)
+    result
 }

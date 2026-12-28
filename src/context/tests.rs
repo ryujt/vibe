@@ -25,7 +25,7 @@ fn design_catalog_is_bounded_and_long_markdown_is_complete() {
     assert_eq!(initial["requirements"], "첫 설계");
     let hits = index.search(&json!({"query":"한글경계"})).unwrap();
     assert_eq!(hits["results"][0]["id"], "goal/1");
-    let tail = index.relevant(&["마지막".to_string()]);
+    let tail = index.relevant(&["마지막".to_string()], false);
     assert!(tail[0]["snippet"].as_str().unwrap().contains("마지막 결정"));
     let lookup = json!({"query":"찾기", "kind":"document", "page":0});
     let matches = index.search(&lookup).unwrap();

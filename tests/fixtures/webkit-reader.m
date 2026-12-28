@@ -39,6 +39,14 @@ static BOOL captureOpenURL(NSWorkspace *workspace, SEL command, NSURL *url) {
         if (![openedURLs isEqual:(self.routes[@"externalURLs"] ?: @[])]) {
             fprintf(stderr, "Unexpected browser handoff: %s\n", openedURLs.description.UTF8String); exit(1);
         }
+        if (self.routes[@"previewText"]) {
+            [web findString:self.routes[@"previewText"] withConfiguration:[WKFindConfiguration new]
+                 completionHandler:^(WKFindResult *match) {
+                if (!match.matchFound) { fprintf(stderr, "Preview text not rendered"); exit(1); }
+                printf("%s\n",[[result description] UTF8String]); exit(0);
+            }];
+            return;
+        }
         printf("%s\n",[[result description] UTF8String]); exit(0);
     }];
 }
@@ -62,6 +70,12 @@ int main(int argc, const char *argv[]) {
         if (![reader.routes isKindOfClass:NSDictionary.class]) return 2;
         WKWebViewConfiguration *config=[WKWebViewConfiguration new];
         config.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
+        NSString *script = reader.routes[@"frameScript"];
+        if (script) {
+            NSString *child = [NSString stringWithFormat:@"if (window !== window.top) { %@\n}",script];
+            [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:child
+                injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:NO]];
+        }
         reader.testPasteboard=NSPasteboard.pasteboardWithUniqueName;
         for (NSString *name in @[@"vibeDroppedPaths", @"vibeCopyText", @"readTestPasteboard"]) {
             [config.userContentController addScriptMessageHandlerWithReply:reader contentWorld:WKContentWorld.pageWorld name:name];

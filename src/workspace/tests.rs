@@ -209,3 +209,38 @@ fn markdown_images_stay_inside_the_project() {
         assert!(read_image(&data, id, "docs/link.png").is_err());
     }
 }
+
+#[test]
+fn numbered_screen_creation_preserves_unmanaged_files_and_rejects_collisions() {
+    let temp = tempdir().unwrap();
+    let data = temp.path().join("data");
+    let project = temp.path().join("app");
+    let folder = project.join("docs/screens");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("notes.html"), "unmanaged").unwrap();
+    let registered = registration(&data, "", project.to_str().unwrap(), None).unwrap();
+    let id = registered["id"].as_str().unwrap();
+    let home = "## 홈\n```html\n<html><body>첫 화면</body></html>\n```";
+    let second = "## 목록\n```html\n<html><body>두 번째</body></html>\n```";
+    let content = format!("{home}\n\n{second}");
+    let occupied = folder.join("02-목록.html");
+    fs::create_dir(&occupied).unwrap();
+    assert!(save_document_edit(&data, id, "screens", &content, "missing", "", None).is_err());
+    assert!(!folder.join("01-홈.html").exists());
+    assert!(occupied.is_dir());
+    fs::remove_dir(&occupied).unwrap();
+    let current = save_document_edit(&data, id, "screens", &content, "missing", "", None).unwrap();
+    assert_eq!(
+        current["screenFiles"],
+        json!(["01-홈.html", "02-목록.html"])
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join("notes.html")).unwrap(),
+        "unmanaged"
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join("02-목록.html")).unwrap(),
+        "<html><body>두 번째</body></html>"
+    );
+    assert!(!project.join("docs/screens.md").exists());
+}

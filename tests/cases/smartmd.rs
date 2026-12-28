@@ -208,3 +208,99 @@ async fn chat_and_documents_render_in_webkit() {
     assert_eq!(app.get(&doc).await["content"], smart);
     app.child.kill().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a macOS graphical session, Cocoa/WebKit, and Xcode Command Line Tools"]
+async fn screen_design_in_webkit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
+    let reader = webkit::compile(root).await;
+    let app = Service::start(root).await;
+    app.post("skills", json!({"agent":"claude"})).await;
+    let folder = root.join("design");
+    fs::create_dir_all(folder.join("docs")).unwrap();
+    let original = "## 홈\n```html\n<html><body>처음</body></html>\n```\n\n## 지도\n```html\n<html><body>지도 원본</body></html>\n```";
+    let path = folder.join("docs/screens");
+    let project = app.post("projects", json!({"path":folder})).await;
+    let route = format!(
+        "/projects/{}/documents/screens",
+        project["id"].as_str().unwrap()
+    );
+    for (n, result) in original.split("\n\n").enumerate() {
+        fs::write(
+            root.join("bin/answer.json"),
+            json!({"result":result}).to_string(),
+        )
+        .unwrap();
+        webkit::run(
+            root,
+            &reader,
+            "screens-browser.js",
+            json!({"docRoute":route, "step": n}),
+        )
+        .await;
+    }
+    assert!(!folder.join("docs/screens.md").exists());
+    let first = path.join("01-홈.html");
+    let second = path.join("02-지도.html");
+    assert_eq!(
+        fs::read_to_string(&first).unwrap(),
+        "<html><body>처음</body></html>"
+    );
+    assert_eq!(
+        fs::read_to_string(&second).unwrap(),
+        "<html><body>지도 원본</body></html>"
+    );
+    let unchanged = first.metadata().unwrap().modified().unwrap();
+    let revised = "<html><body><h1>산책 경로 표시</h1></body></html>";
+    fs::write(
+        root.join("bin/answer.json"),
+        json!({"result":revised}).to_string(),
+    )
+    .unwrap();
+    webkit::run(
+        root,
+        &reader,
+        "screens-browser.js",
+        json!({"docRoute":route,"step":2,"previewText":"산책 경로 표시"}),
+    )
+    .await;
+    assert_eq!(fs::read_to_string(&second).unwrap(), revised);
+    assert_eq!(first.metadata().unwrap().modified().unwrap(), unchanged);
+    webkit::run(
+        root,
+        &reader,
+        "screens-browser.js",
+        json!({"docRoute":route,"step":3, "previewText":"알림 내용"}),
+    )
+    .await;
+    assert_eq!(
+        fs::read_to_string(path.join("03-알림.html")).unwrap(),
+        "<html><body>알림 내용</body></html>"
+    );
+    assert_eq!(fs::read_to_string(&second).unwrap(), revised);
+    let old = root.join("legacy");
+    fs::create_dir_all(old.join("docs")).unwrap();
+    fs::write(old.join("docs/screens.md"), original).unwrap();
+    let other = app.post("projects", json!({"path":old})).await;
+    let other_route = format!(
+        "/projects/{}/documents/screens",
+        other["id"].as_str().unwrap()
+    );
+    webkit::run(
+        root,
+        &reader,
+        "screens-browser.js",
+        json!({"docRoute":other_route,"step":4,"previewText":"지도 원본"}),
+    )
+    .await;
+    assert_eq!(
+        fs::read_to_string(old.join("docs/screens.md")).unwrap(),
+        original
+    );
+    assert_eq!(
+        fs::read_to_string(old.join("docs/screens/02-지도.html")).unwrap(),
+        "<html><body>지도 원본</body></html>"
+    );
+}

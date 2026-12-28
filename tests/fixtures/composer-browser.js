@@ -33,7 +33,7 @@ for (const path of dropPaths) transfer.items.add(new File(["fixture payload"], p
 field.setSelectionRange(field.value.length, field.value.length);
 const accepted = !field.dispatchEvent(new DragEvent("drop", {dataTransfer: transfer, bubbles: true, cancelable: true}));
 if (!accepted) throw new Error("파일 드롭 처리 누락");
-await waitFor(() => !document.querySelector("#composer button").disabled);
+await waitFor(() => !document.querySelector("#composer button[type=submit]").disabled);
 if (!field.value.normalize().endsWith(dropPaths.join("\n") + "\n")) throw new Error("Dropped paths: " + JSON.stringify(field.value) + " " + document.querySelector("#feedback").textContent);
 if (key(field, {})) throw new Error("Enter 전송 누락");
 await waitFor(() => document.querySelector("#progress-log")?.textContent.includes("공개 초안 대기"));

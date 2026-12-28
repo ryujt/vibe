@@ -105,7 +105,7 @@ location.hash = chatRoute;
 await checkSmartMD(".dialogue .smartmd", "assets/marker.svg", 11);
 const user = [...document.querySelectorAll(".dialogue .smartmd")].find(el=>el.textContent.includes("Reader request"));
 assert(user?.querySelector("strong")?.textContent === "Atlas", "user message lost Markdown");
-const titles = ["목표", "기능 목록", "이벤트 목록", "네비게이션 다이어그램", "Job Flow"];
+const titles = ["목표", "기능 목록", "이벤트 목록", "네비게이션 다이어그램", "Job Flow", "화면 설계"];
 const links = [...document.querySelectorAll("#sidebar details:first-of-type a")];
 assert(links.map(a => a.textContent.split(" · ")[0]).join("|") === titles.join("|"), "design document order");
 links[4].click();

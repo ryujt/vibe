@@ -329,6 +329,7 @@ async fn project_design_documents_are_generated_and_revised_independently() {
         ("events", "이벤트 목록", "- 경로가 저장됨"),
         ("navigation", "네비게이션 다이어그램", "```navigation\nHome --> Map : 경로 열기\n```"),
         ("jobflow", "Job Flow", "```jobflow\nscope: 경로 저장\nObject: 사용자, 앱\n사용자.On저장 --> 앱.message.경로저장요청\n```"),
+        ("screens", "화면 설계", "## 경로 목록\n```html\n<html><body>산책 목록</body></html>\n```"),
     ];
     let tree = app.get(&base).await;
     assert_eq!(tree.as_array().unwrap().len(), expected.len());
@@ -369,6 +370,14 @@ async fn project_design_documents_are_generated_and_revised_independently() {
     )
     .await;
     for (id, _, body) in expected {
+        if id == "screens" {
+            assert_eq!(
+                fs::read_to_string(folder.join("docs/screens/01-경로 목록.html")).unwrap(),
+                "<html><body>산책 목록</body></html>"
+            );
+            assert!(!folder.join("docs/screens.md").exists());
+            continue;
+        }
         assert_eq!(
             fs::read_to_string(folder.join("docs").join(format!("{id}.md"))).unwrap(),
             if id == "goal" { revised } else { body }
@@ -377,10 +386,10 @@ async fn project_design_documents_are_generated_and_revised_independently() {
     fs::write(folder.join("docs/requirements.md"), "이전 요구사항").unwrap();
     let tree = app.get(&base).await;
     let items = tree.as_array().unwrap();
-    assert_eq!(items.len(), 6);
+    assert_eq!(items.len(), expected.len() + 1);
     assert!(items.iter().all(|item| item["written"] == true));
     assert_eq!(
-        items[5],
+        items[expected.len()],
         json!({"id":"requirements","name":"요구사항","legacy":true,"written":true})
     );
     app.child.kill().await.unwrap();
@@ -402,3 +411,7 @@ mod git_history;
 
 #[path = "cases/project_context.rs"]
 mod project_context;
+
+#[cfg(target_os = "macos")]
+#[path = "cases/marks.rs"]
+mod marks;

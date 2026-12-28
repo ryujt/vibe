@@ -4,7 +4,8 @@ mod documents;
 use crate::save_json;
 use cap_std::{ambient_authority, fs::Dir};
 pub use documents::{
-    read_document, request_data, save_document_edit, saved_document_attempt, RequestData,
+    read_document, request_data, save_document_edit, save_screen, saved_document_attempt,
+    RequestData,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};

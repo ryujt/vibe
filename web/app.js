@@ -56,7 +56,7 @@ async function render() {
     const chats = chatState || [];
     if (!parts[2] && chats.length) return replace(base + "/chats/" + encodeURIComponent(chats[0].id));
     lastWorkspace = hash.slice(1);
-    return await workspace({ agent, project, base, chats, section: parts[2], id: parts[3], current, signal });
+    return await workspace({ agent, project, base, chats, section: parts[2], id: parts[3], file: parts[4], current, signal });
   } catch (error) {
     if (!current()) return;
     show("projects", "작업 공간", `<div class="card stack"><h2>화면을 열 수 없어요</h2><p class="error" role="alert">${esc(errorText(error))}</p><div class="row"><button id="retry">다시 확인</button>${link("프로젝트 목록", "/projects")}${link("설정", "/setup")}</div></div>`);

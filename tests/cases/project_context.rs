@@ -1,6 +1,6 @@
 use super::*;
 
-async fn setup(root: &Path) -> Service {
+pub(super) async fn setup(root: &Path) -> Service {
     fixture_providers(root);
     let cli = root.join("bin/claude");
     fs::rename(&cli, root.join("bin/claude-base")).unwrap();
@@ -11,7 +11,7 @@ async fn setup(root: &Path) -> Service {
     app
 }
 
-fn answer(root: &Path, result: &str) {
+pub(super) fn answer(root: &Path, result: &str) {
     fs::write(
         root.join("response.json"),
         json!({"type":"result", "result":result}).to_string(),
@@ -366,4 +366,399 @@ async fn source_only_creation_omits_conflict_drafts_and_rejects_bad_lookups() {
     assert!(!fs::read_to_string(root.join("calls"))
         .unwrap()
         .contains("OTHER_PROJECT_FILE"));
+}
+
+#[tokio::test]
+async fn screen_edits_are_scoped_and_revision_checked() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let app = setup(root).await;
+    let dir = root.join("screens");
+    fs::create_dir(&dir).unwrap();
+    let (base, _) = project(&app, &dir).await;
+    let doc = format!("{base}/documents/screens");
+    let generate = format!("{doc}/generate");
+    let first = "## 홈\n```html\n<html><body>HOME_ONLY</body></html>\n```";
+    let second = "## 상세\n```html\n<html><body>DETAIL_ONLY</body></html>\n```";
+    answer(root, first);
+    let created = app
+        .post(&generate, json!({"revision":"missing","input":"홈 화면"}))
+        .await;
+    answer(root, second);
+    let added = app
+        .post(
+            &generate,
+            json!({"revision":created["revision"],"input":"상세 화면","screen":""}),
+        )
+        .await;
+    let both = app.get(&doc).await;
+    assert_eq!(both["screens"], json!(["홈", "상세"]));
+    assert_eq!(both["screenRevisions"].as_array().unwrap().len(), 2);
+    let revision = added["revision"].as_str().unwrap();
+    let preview = format!("{}/api/{doc}/{revision}/1/screen-preview", app.origin);
+    let fetch = || app.http.get(&preview).header("Cookie", &app.cookie).send();
+    let response = fetch().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let csp = response.headers()["content-security-policy"]
+        .to_str()
+        .unwrap();
+    assert!(csp.contains("default-src 'none'") && csp.ends_with("sandbox"));
+    assert_eq!(
+        response.text().await.unwrap(),
+        "<html><body>DETAIL_ONLY</body></html>"
+    );
+    let mut nonces = std::collections::HashSet::new();
+    for _ in 0..2 {
+        let response = app
+            .http
+            .get(format!("{preview}?marks"))
+            .header("Cookie", &app.cookie)
+            .send()
+            .await
+            .unwrap();
+        let policy = response.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(policy.contains("default-src 'none'") && policy.ends_with("sandbox allow-scripts"));
+        assert!(
+            !policy.contains("allow-same-origin") && !policy.contains("script-src 'unsafe-inline'")
+        );
+        let nonce = policy
+            .split("script-src 'nonce-")
+            .nth(1)
+            .unwrap()
+            .split("'")
+            .next()
+            .unwrap();
+        assert!(!nonce.is_empty() && nonces.insert(nonce.to_owned()));
+        let body = response.text().await.unwrap();
+        assert!(body.contains(&format!(r#"<script nonce="{nonce}">"#)));
+        assert!(body.ends_with("<html><body>DETAIL_ONLY</body></html>"));
+    }
+    for (name, invalid) in [
+        ("누락", first),
+        ("상세", first),
+        ("상세", "<html><body>잘린 결과"),
+        (
+            "상세",
+            "<html><body>1</body></html><html><body>2</body></html>",
+        ),
+        ("", first),
+    ] {
+        answer(root, invalid);
+        rejected(
+            &app,
+            Method::POST,
+            &generate,
+            json!({"revision":revision,"screen":name,"input":"오류 확인"}),
+        )
+        .await;
+        assert_eq!(app.get(&doc).await["revision"], revision);
+    }
+    answer(root, "```html\n<html><body>경로</body></html>\n```");
+    let edited = app
+        .post(
+            &generate,
+            json!({"revision":revision,"screen":"상세","input":"홈처럼 경로 표시"}),
+        )
+        .await;
+    let prompt = fs::read_to_string(root.join("calls")).unwrap();
+    let payload: Value = serde_json::from_str(prompt.lines().last().unwrap()).unwrap();
+    assert_eq!(payload["screen"], "상세");
+    assert_eq!(payload["document"], "<html><body>DETAIL_ONLY</body></html>");
+    assert_eq!(
+        edited["content"],
+        format!("{first}\n\n{}", second.replace("DETAIL_ONLY", "경로"))
+    );
+    assert_eq!(payload["designReferences"][0]["metadata"]["screen"], "홈");
+    assert!(payload["designReferences"][0]["snippet"]
+        .as_str()
+        .unwrap()
+        .contains("HOME_ONLY"));
+    assert_eq!(edited["history"][0]["input"], "[상세] 홈처럼 경로 표시");
+    assert_eq!(edited["screenRevisions"][0], both["screenRevisions"][0]);
+    assert_ne!(edited["screenRevisions"][1], both["screenRevisions"][1]);
+    assert_eq!(fetch().await.unwrap().status(), StatusCode::CONFLICT);
+    assert!(rejected(
+        &app,
+        Method::POST,
+        &generate,
+        json!({"revision":revision,"screen":"홈","input":"다시 수정"})
+    )
+    .await
+    .contains("변경"));
+    assert_eq!(app.get(&doc).await["content"], edited["content"]);
+}
+
+#[tokio::test]
+async fn all_design_requests_include_relevant_code_and_document_excerpts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let app = setup(root).await;
+    let dir = root.join("design-context");
+    fs::create_dir_all(dir.join("docs/notes")).unwrap();
+    fs::create_dir_all(dir.join("backend")).unwrap();
+    fs::write(dir.join(".gitignore"), "ignored.md\n").unwrap();
+    fs::write(dir.join("docs/ignored.md"), "환불 PRIVATE_REFERENCE").unwrap();
+    fs::write(dir.join("backend/.hidden.py"), "환불 PRIVATE_REFERENCE").unwrap();
+    fs::write(root.join("outside.md"), "환불 PRIVATE_REFERENCE").unwrap();
+    std::os::unix::fs::symlink(root.join("outside.md"), dir.join("docs/link.md")).unwrap();
+    for n in 0..8 {
+        fs::write(dir.join(format!("docs/a{n}.md")), "기타 설명").unwrap();
+    }
+    fs::write(
+        dir.join("docs/notes/policy.md"),
+        format!("{}환불 POLICY_317", "가".repeat(27000)),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("backend/orders.py"),
+        format!("{}# 환불 IMPLEMENT_451", " ".repeat(80000)),
+    )
+    .unwrap();
+    fs::write(dir.join("ui.js"), "const amount = 3200;").unwrap();
+    fs::write(dir.join("docs/requirements.md"), "환불은 관리자만 승인").unwrap();
+    let (base, _) = project(&app, &dir).await;
+    let tree = app.get(&format!("{base}/documents")).await;
+    for item in tree.as_array().unwrap() {
+        let id = item["id"].as_str().unwrap();
+        let path = format!("{base}/documents/{id}");
+        let mut revision = app.get(&path).await["revision"].clone();
+        for edit in [false, true] {
+            let mut request = json!({"revision":revision,"input":"환불을 반영해 주세요"});
+            if id == "goal" && !edit {
+                request["input"] = json!("");
+            } else if id == "features" && edit {
+                request["input"] =
+                    json!("프로젝트의 현재 상태와 요구사항을 반영해 이 문서를 업데이트해 주세요.");
+            }
+            let html = "<html><body>승인</body></html>";
+            if id == "screens" && edit {
+                request["screen"] = json!("환불");
+                request["input"] = json!("버튼 색상 변경");
+                answer(root, html);
+            } else if id == "screens" {
+                answer(root, &format!("## 환불\n```html\n{html}\n```"));
+            } else {
+                answer(root, "# 환불 안내");
+            }
+            let response = app.post(&format!("{path}/generate"), request).await;
+            revision = response["revision"].clone();
+            let prompt = fs::read_to_string(root.join("calls")).unwrap();
+            assert!(prompt.contains("관련 코드와 문서를 먼저 확인"), "{id}");
+            assert!(!prompt.contains("PRIVATE_REFERENCE"));
+            let body: Value = serde_json::from_str(prompt.lines().last().unwrap()).unwrap();
+            let refs = body["designReferences"].to_string();
+            for evidence in [
+                "POLICY_317",
+                "docs/notes/policy.md",
+                "IMPLEMENT_451",
+                "backend/orders.py",
+            ] {
+                assert!(refs.contains(evidence), "{id} {edit} {evidence} {refs}");
+            }
+            assert_eq!(body["files"]["ui.js"], "const amount = 3200;");
+            assert!(body["relatedDocuments"].get(id).is_none());
+            assert!(!refs.contains(&format!("docs/{id}.md")));
+        }
+    }
+}
+
+#[tokio::test]
+async fn screen_files_follow_numeric_order_and_preserve_existing_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let app = setup(root).await;
+    let dir = root.join("numbered");
+    let files = dir.join("docs/screens");
+    fs::create_dir_all(&files).unwrap();
+    let html = "<!doctype html>\r\n<html><body>원문</body></html>\r\n";
+    for file in [
+        "100-끝.html",
+        "10-목록.html",
+        "02-첫 화면.html",
+        "notes.html",
+    ] {
+        fs::write(files.join(file), html).unwrap();
+    }
+    let outside = root.join("outside.html");
+    fs::write(&outside, "외부 파일").unwrap();
+    std::os::unix::fs::symlink(&outside, files.join("01-외부.html")).unwrap();
+    let (base, _) = project(&app, &dir).await;
+    let docs = format!("{base}/documents");
+    let path = format!("{docs}/screens");
+    let order = json!(["02-첫 화면.html", "10-목록.html", "100-끝.html"]);
+    assert_eq!(app.get(&docs).await[5]["screenFiles"], order);
+    let doc = app.get(&path).await;
+    assert_eq!(doc["screenFiles"], order);
+    let new_html = "<html><body>추가</body></html>";
+    let added = app
+        .api(
+            Method::PUT,
+            &path,
+            Some(&json!({
+                "screen":"","name":"내역/상세","content":new_html,"revision":doc["revision"]
+            })),
+        )
+        .await;
+    assert_eq!(added["screenFiles"][3], "101-내역／상세.html");
+    assert_eq!(
+        fs::read_to_string(files.join("101-내역／상세.html")).unwrap(),
+        new_html
+    );
+    assert_eq!(
+        fs::read_to_string(files.join("02-첫 화면.html")).unwrap(),
+        html
+    );
+    assert_eq!(fs::read_to_string(files.join("notes.html")).unwrap(), html);
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "외부 파일");
+    let modified = "<html><body>외부 수정</body></html>";
+    fs::write(files.join("10-목록.html"), modified).unwrap();
+    let stale = json!({"screen":"목록","content":new_html,"revision":added["revision"]});
+    assert!(rejected(&app, Method::PUT, &path, stale)
+        .await
+        .contains("변경"));
+    let refreshed = app.get(&path).await;
+    assert!(refreshed["content"].as_str().unwrap().contains(modified));
+    assert_eq!(refreshed["screenFiles"], added["screenFiles"]);
+
+    // An unrelated screen may be mid-edit in an external editor.
+    fs::write(files.join("02-첫 화면.html"), "<html>").unwrap();
+    let partial = app.get(&path).await;
+    let fixed = app
+        .api(
+            Method::PUT,
+            &path,
+            Some(&json!({
+                "screen":"목록","content":new_html,"revision":partial["revision"]
+            })),
+        )
+        .await;
+    assert_eq!(fixed["screenFiles"], added["screenFiles"]);
+    assert_eq!(
+        fs::read_to_string(files.join("02-첫 화면.html")).unwrap(),
+        "<html>"
+    );
+    assert_eq!(
+        fs::read_to_string(files.join("10-목록.html")).unwrap(),
+        new_html
+    );
+}
+
+#[tokio::test]
+async fn marks_and_attachments_exist_only_in_the_current_prompt() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let app = setup(root).await;
+    let dir = root.join("references");
+    fs::create_dir(&dir).unwrap();
+    let (base, turns) = project(&app, &dir).await;
+    let chat = turns.strip_suffix("/turns").unwrap();
+    let target = format!("{base}/documents/goal");
+    let create = format!("{target}/generate");
+    let attachment = json!({"path":"자료/화면.txt","content":"PRIVATE_ATTACHMENT_SAMPLE"});
+    let mark = json!({"number":3,"kind":"arrow","text":"MARK_TEXT_SAMPLE", "selector":"body > button","point":{"x":0.2,"y":0.6}});
+    let read_prompt = || {
+        let log = fs::read_to_string(root.join("calls")).unwrap();
+        serde_json::from_str::<Value>(log.lines().last().unwrap()).unwrap()
+    };
+    let check_clean = |value: Value| {
+        let text = value.to_string();
+        for value in [
+            "MARK_TEXT_SAMPLE",
+            "PRIVATE_ATTACHMENT_SAMPLE",
+            "자료/화면.txt",
+        ] {
+            assert!(
+                !text.contains(value),
+                "Unexpected reference in stored or subsequent data: {value}"
+            );
+        }
+    };
+    answer(root, "# 첨부를 참고한 설계");
+    let saved = app
+        .post(
+            &create,
+            json!({"input":"","revision":"missing","attachments":[attachment]}),
+        )
+        .await;
+    assert_eq!(read_prompt()["attachments"][0], attachment);
+    check_clean(saved.clone());
+    assert_eq!(
+        fs::read_to_string(dir.join("docs/goal.md")).unwrap(),
+        "# 첨부를 참고한 설계"
+    );
+    assert!(!dir.join("자료").exists());
+    let original = fs::read_to_string(root.join("calls")).unwrap();
+    let bad = json!({"input":"거절", "marks":[mark,mark], "revision":saved["revision"]});
+    assert!(rejected(&app, Method::POST, &create, bad)
+        .await
+        .contains("번호"));
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), original);
+    assert_eq!(app.get(&target).await["revision"], saved["revision"]);
+    // Only the marked passage identifies the relevant source. Avoid relying
+    // on file order, the document title or the beginning of the document.
+    fs::write(dir.join("a.py"), "# other").unwrap();
+    fs::write(dir.join("z.py"), "# 접수시간 SELECTED_IMPLEMENTATION").unwrap();
+    let original = format!(
+        "# 신청\n\n{} 접수시간",
+        "접수 조건 신청 대상 등급 지역 ".repeat(80)
+    );
+    fs::write(dir.join("docs/goal.md"), &original).unwrap();
+    let revision = app.get(&target).await["revision"].clone();
+    let mut selected = mark.clone();
+    selected["text"] = json!("접수시간");
+    answer(root, &original.replace("접수시간", "Submission time"));
+    app.post(
+        &create,
+        json!({"input":"3번 화살표의 문구를 번역해줘", "marks":[selected], "revision":revision}),
+    )
+    .await;
+    let prompt = read_prompt();
+    assert_eq!(prompt["request"], "3번 화살표의 문구를 번역해줘");
+    assert!(prompt["designReferences"]
+        .to_string()
+        .contains("SELECTED_IMPLEMENTATION"));
+    fs::write(dir.join("map.js"), "// source").unwrap();
+    for full in [false, true] {
+        app.api(Method::PUT, "settings", Some(&json!({"fullAccess":full})))
+            .await;
+        answer(
+            root,
+            if full {
+                "직접 응답"
+            } else {
+                r#"{"reply":"응답","files":[]}"#
+            },
+        );
+        let input = "화살표가 가리키는 곳을 알려줘";
+        let request_id = if full {
+            "with-full"
+        } else {
+            "with-restrictions"
+        };
+        app.post(
+            &turns,
+            json!({"input":input,"marks":[mark],"attachments":[attachment],"requestId":request_id}),
+        )
+        .await;
+        let payload = read_prompt();
+        assert_eq!(payload["request"], input);
+        assert_eq!(payload["attachments"][0], attachment);
+        assert_eq!(payload["marks"][0], mark);
+        check_clean(app.get(&format!("{chat}/jobs")).await);
+        check_clean(app.get(&format!("{chat}/messages")).await);
+        app.post(&turns, json!({"input":"다음 질문"})).await;
+        check_clean(read_prompt());
+    }
+    for record in fs::read_dir(
+        root.join("data/request-history")
+            .join(base.strip_prefix("projects/").unwrap()),
+    )
+    .unwrap()
+    {
+        let bytes = fs::read(record.unwrap().path()).unwrap();
+        check_clean(serde_json::from_slice(&bytes).unwrap());
+    }
 }

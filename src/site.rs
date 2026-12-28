@@ -86,13 +86,20 @@ fn public(n: &str) -> bool {
     )
 }
 #[derive(Clone, Copy)]
-enum Inputs {
+enum Inputs<'a> {
+    References(&'a BTreeSet<String>),
     Public,
     Source,
     Manifests,
 }
 
-fn walk(dir: &Dir, prefix: &str, files: &mut Snapshot, total: &mut usize, inputs: Inputs) -> R<()> {
+fn walk(
+    dir: &Dir,
+    prefix: &str,
+    files: &mut Snapshot,
+    total: &mut usize,
+    inputs: Inputs<'_>,
+) -> R<()> {
     for entry in dir.entries().map_err(err)? {
         let entry = entry.map_err(err)?;
         let raw = entry.file_name();
@@ -100,7 +107,18 @@ fn walk(dir: &Dir, prefix: &str, files: &mut Snapshot, total: &mut usize, inputs
         let path = format!("{prefix}{name}");
         let kind = entry.file_type().map_err(err)?;
         if kind.is_dir() {
-            if excluded(name)
+            // Design references may include docs/, but never descend into an
+            // ignored tree or one without an eligible file.
+            if let Inputs::References(paths) = inputs {
+                let child = format!("{path}/");
+                if !paths
+                    .range(child.clone()..)
+                    .next()
+                    .is_some_and(|p| p.starts_with(&child))
+                {
+                    continue;
+                }
+            } else if excluded(name)
                 || (matches!(inputs, Inputs::Manifests) && matches!(name, "build" | "coverage"))
             {
                 continue;
@@ -114,6 +132,7 @@ fn walk(dir: &Dir, prefix: &str, files: &mut Snapshot, total: &mut usize, inputs
             )?;
         } else if kind.is_file()
             && match inputs {
+                Inputs::References(paths) => paths.contains(&path),
                 Inputs::Public => !excluded(name) && public(name),
                 Inputs::Source => (!excluded(name) && public(name)) || editable(&path),
                 Inputs::Manifests => name == "package.json",
@@ -141,10 +160,13 @@ pub fn snapshot(dir: &Path) -> R<Snapshot> {
     let root = Dir::open_ambient_dir(dir, ambient_authority()).map_err(err)?;
     snapshot_root(&root, Inputs::Public)
 }
+pub fn reference_snapshot(root: &Dir, paths: &BTreeSet<String>) -> R<Snapshot> {
+    snapshot_root(root, Inputs::References(paths))
+}
 pub fn source_snapshot(root: &Dir) -> R<Snapshot> {
     snapshot_root(root, Inputs::Source)
 }
-fn snapshot_root(root: &Dir, inputs: Inputs) -> R<Snapshot> {
+fn snapshot_root(root: &Dir, inputs: Inputs<'_>) -> R<Snapshot> {
     let mut files = BTreeMap::new();
     walk(root, "", &mut files, &mut 0, inputs)?;
     Ok(files)
