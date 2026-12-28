@@ -15,6 +15,13 @@ static BOOL captureOpenURL(NSWorkspace *workspace, SEL command, NSURL *url) {
 @end
 @implementation Reader
 - (NSPasteboard *)textPasteboard { return self.testPasteboard; }
+// Recording tests inject a synthetic MediaStream. Never allow a fixture to
+// turn on real hardware, including when a browser override fails.
+- (void)webView:(WKWebView *)web requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
+     initiatedByFrame:(WKFrameInfo *)frame type:(WKMediaCaptureType)type
+      decisionHandler:(void (^)(WKPermissionDecision))decision {
+    decision(WKPermissionDecisionDeny);
+}
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
                  replyHandler:(void (^)(id, NSString *))reply {
     if ([message.name isEqual:@"readTestPasteboard"]) {

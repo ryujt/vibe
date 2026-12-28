@@ -124,7 +124,7 @@ export function screenDesign({ key, view, file, doc, ask, busy, generate, genera
     screen: initial ? undefined : name || "", draftKey,
     onSuccess(result) {
       if (result.history?.[0]?.status === "unchanged") return "화면에 변경된 내용이 없어요.";
-      return name ? `${name} 화면에 요청을 반영했어요.` : "화면을 생성했어요.";
+      return name ? `‘${name}’에 요청을 반영했어요.` : "화면을 생성했어요.";
     },
   }), doc.screenRevisions?.[index]);
   if (adding) $("#composer textarea").focus();

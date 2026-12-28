@@ -48,6 +48,14 @@ Rust 1.90 이상과 Cargo, Python 3, Xcode Command Line Tools와 `project-guides
 
 표시는 문구와 요소의 위치를 따라가며 문서 파일에 기록되지 않습니다. 보내지 않은 표시와 첨부는 채팅·문서·화면별로 메모리에만 둡니다. 요청 성공, 새로고침 또는 창을 닫을 때 지웁니다. 같은 문서나 화면의 원문이 달라지면 이전 표시를 지우고 알려 줍니다. 요청이 실패해도 원문이 같으면 표시와 첨부를 그대로 다시 사용할 수 있습니다.
 
+### 음성 녹음 보내기
+
+채팅, 설계 문서, 화면 설계의 **+** 옆 마이크를 누르고 처음에는 마이크 사용을 허용하세요. 같은 자리에 표시되는 정지 버튼을 누르면 입력창 위에 녹음이 붙습니다. 미리 듣고 입력한 문구, 표시, 파일과 함께 전송할 수 있습니다. 녹음 중에는 **녹음 취소** 또는 Esc로 취소하고, 녹음 후에는 **×** 로 삭제한 뒤 다시 녹음하세요. 한 요청에 녹음 한 개를 최대 5분, 5 MiB까지 첨부할 수 있습니다.
+
+화면을 떠나면 진행 중인 녹음은 중단됩니다. 완료한 녹음은 해당 입력창의 메모리에만 보관하며 전송 실패 시 다시 보낼 수 있습니다. 전송하면 Vibe가 요청 동안만 원본을 임시 파일로 두고 텍스트 기반 CLI에 파일 경로와 길이를 전달합니다. Vibe가 녹음이나 변환문을 별도 이력으로 저장하지는 않습니다. 에이전트의 답변과 수정 결과는 평소처럼 저장됩니다.
+
+macOS 26 SDK 이상으로 빌드한 앱은 지원되는 Mac에서 이미 설치된 기기 내 음성 인식 모델로 변환한 문장도 에이전트에 보냅니다. 한국어를 우선하며, 입력한 문구가 인식 결과보다 우선합니다. 변환한 문장은 관련 설계와 코드를 찾을 때도 사용합니다. **음성 인식이 안 되면 설계 요청과 제한 모드 채팅은 직접 적은 내용만 처리할 수 있습니다.** 이때 녹음만 보냈다면 문구를 추가해 재시도하세요. 모든 권한 채팅에서는 에이전트가 임시 파일을 직접 읽을 수 있으며 음성 해석은 해당 도구에 따라 다릅니다.
+
 ## 에이전트가 참고하는 자료
 
 일반 채팅, 새 채팅, 모든 권한 채팅, 설계 문서 생성·업데이트와 문서 입력창은 요청할 때마다 현재 프로젝트의 자료를 다시 읽습니다. 같은 프로젝트에서 새 채팅을 열어도 다른 방의 메시지가 모델 서비스로 전달될 수 있습니다. 분리해야 할 작업은 별도 프로젝트로 관리하세요.
@@ -90,5 +98,19 @@ cargo clippy --locked --all-targets
 ```
 
 `./scripts/run.sh`는 Rust 바이너리를 빌드한 뒤 실행합니다. UI 없이 검증할 때는 `./scripts/run.sh --headless --data /path/to/data`를 실행하고 출력된 일회용 주소로 접속하세요. 기본 데이터 위치는 `~/Library/Application Support/Vibe`이며 이전 버전의 프로젝트 목록, 대화, 문서와 스킬 설치 기록을 이어서 사용합니다. 개발 실행에는 저장소에 포함된 스킬 스냅샷을 사용합니다. 개발용 스냅샷도 갱신하려면 `python3 scripts/sync-skills.py /path/to/project-guides`를 실행하세요.
+
+### Windows PowerShell에서 실행하기
+
+`scripts\run.ps1`은 [WSL 2](https://learn.microsoft.com/ko-kr/windows/wsl/install)에서 Vibe를 빌드하고 Windows 기본 브라우저로 엽니다. 내장 Git 빌드와 프로젝트 폴더 식별에는 Unix 환경이 필요합니다. 기본 WSL 배포판에 Rust 1.90 이상과 Cargo, Python 3, C 빌드 도구, Make, xz와 zlib 개발 파일을 준비하세요. Ubuntu에서는 `sudo apt update`와 `sudo apt install build-essential python3 xz-utils zlib1g-dev`를 실행하고 [Rust](https://www.rust-lang.org/tools/install)를 설치하면 됩니다. 사용할 에이전트 CLI도 WSL 안에서 설치하고 로그인하세요.
+
+저장소 루트의 PowerShell에서 실행합니다.
+
+```powershell
+.\scripts\run.ps1
+```
+
+브라우저를 직접 열려면 `.\scripts\run.ps1 --headless --port 8080`을 실행하고 출력된 일회용 주소를 여세요. 실행을 끝낼 때는 PowerShell에서 Ctrl+C를 누르세요. 기본 데이터는 WSL의 `~/.config/Vibe`, 빌드 결과는 `~/.cache/vibe` 아래에 저장됩니다. `--data`에는 WSL 경로나 `'C:\Users\me\Vibe Data'` 같은 Windows 드라이브 경로를 지정할 수 있습니다. 프로젝트를 연결할 때는 `/mnt/c/Projects/example` 같은 WSL 경로를 입력하세요.
+
+PowerShell 실행 정책에서 스크립트를 차단하면 WSL 터미널에서 저장소 루트로 이동해 `bash ./scripts/run.sh`를 실행하세요. 주소가 출력되는데 Windows 브라우저가 연결되지 않으면 [WSL의 localhost 연결 설정](https://learn.microsoft.com/ko-kr/windows/wsl/networking)을 확인하세요.
 
 [설계 본문](docs/design/20261207-145807/to-be/system-design-to-be.md) · [상태별 인수 기준](docs/design/20261207-145807/to-be/scenario-state-analysis.md) · [검증 이력](tests/test-history/README.md)

@@ -105,7 +105,7 @@ async fn entry(State(app): State<Arc<App>>, req: Request) -> Response {
     } else if path.starts_with("/api/projects/") && path.ends_with("/image") {
         "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox"
     } else {
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     };
     let mut res = guard(app, req).await;
     let marked_policy;

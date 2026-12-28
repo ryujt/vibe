@@ -1,5 +1,6 @@
 import "./mark-layer.js";
 import { pickAttachments } from "./attachments.js";
+import { bindRecording, micButton, recordingPanel } from "./recording.js";
 import { esc, status } from "./ui.js";
 
 // Keep the unsent material beside its draft, never in storage or the document.
@@ -21,8 +22,10 @@ export function toolsMarkup(disabled) {
     <div class="reference-list"></div>
     <div class="tool-hint"><small role="status"></small><button type="button" data-cancel-mark hidden>그리기 취소</button></div>
   </div>
+  ${recordingPanel}
   <div class="add-tools">
     <button id="add-button" type="button" title="추가하기" aria-label="추가하기" aria-controls="add-menu" aria-expanded="false" ${disabled ? "disabled" : ""}>+</button>
+    ${micButton(disabled)}
     <div id="add-menu" role="group" aria-label="추가하기" hidden>${menu}</div>
   </div>`;
 }
@@ -38,6 +41,10 @@ export function toolsPayload(key) {
       ({ number, kind, text, focus, selector, point, bounds }));
   }
   if (state?.attachments.length) payload.attachments = state.attachments;
+  if (state?.recording) {
+    const { mimeType, durationMs, data } = state.recording;
+    payload.recording = { mimeType, durationMs, data };
+  }
   return payload;
 }
 
@@ -90,7 +97,15 @@ export function bindTools(form, key, signal, revision) {
   const root = document.querySelector(".paper > .smartmd") || document.querySelector(".dialogue .smartmd")?.closest(".dialogue");
   const frame = document.querySelector(".screen-preview iframe");
   const state = states.get(key) || { marks: [], attachments: [], next: 1 };
-  let drawing, layer, reading = false, drawable = Boolean(root);
+  let drawing, layer, reading = false, recording = false, drawable = Boolean(root);
+
+  function syncButtons() {
+    for (const button of document.querySelectorAll("#add-button, #composer button[type=submit], #create-doc, #update-doc, #edit-doc, #screen-records")) {
+      button.disabled = reading || recording;
+    }
+    if (!recording) form.querySelector("#mic-button").disabled = reading || Boolean(state.recording);
+    form.querySelector("[data-remove-recording]").disabled = reading;
+  }
 
   function changed() {
     state.version = crypto.randomUUID();
@@ -174,6 +189,13 @@ export function bindTools(form, key, signal, revision) {
     else cancelDrawing();
   }, { signal });
   cancel.onclick = cancelDrawing;
+  bindRecording(form, signal, {
+    saved: state.recording,
+    beforeStart() { toggle(false); cancelDrawing(); },
+    onBusy(busy) { recording = busy; syncButtons(); },
+    onStatus: showHint,
+    onChange(value) { state.recording = value; changed(); },
+  });
   menu.onclick = event => {
     const option = event.target.closest("button[data-add]");
     if (!option || option.disabled) return;
@@ -192,9 +214,7 @@ export function bindTools(form, key, signal, revision) {
       list.scrollTop = list.scrollHeight;
     }, showHint, signal, busy => {
       reading = busy;
-      for (const button of document.querySelectorAll("#add-button, #composer button[type=submit], #create-doc, #update-doc")) {
-        button.disabled = busy;
-      }
+      syncButtons();
       render();
     });
   };
@@ -228,6 +248,6 @@ export function bindTools(form, key, signal, revision) {
         return false;
       }
     }
-    return !reading;
+    return !reading && !recording && Boolean(input || state.recording);
   };
 }

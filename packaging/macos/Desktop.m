@@ -295,6 +295,14 @@ static NSMenuItem *addCommand(NSMenu *menu, NSString *title, SEL action, NSStrin
     return frame.mainFrame && [origin.protocol isEqual:self.workspaceURL.scheme] &&
            [origin.host isEqual:self.workspaceURL.host] && origin.port == self.workspaceURL.port.integerValue;
 }
+- (void)webView:(WKWebView *)web requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
+     initiatedByFrame:(WKFrameInfo *)frame type:(WKMediaCaptureType)type
+      decisionHandler:(void (^)(WKPermissionDecision))decision {
+    BOOL workspace = web == self.web && [self isWorkspaceFrame:frame] &&
+        [origin.protocol isEqual:self.workspaceURL.scheme] && [origin.host isEqual:self.workspaceURL.host] &&
+        origin.port == self.workspaceURL.port.integerValue;
+    decision(workspace && type == WKMediaCaptureTypeMicrophone ? WKPermissionDecisionPrompt : WKPermissionDecisionDeny);
+}
 - (NSPasteboard *)textPasteboard { return NSPasteboard.generalPasteboard; }
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
                                                           replyHandler:(void (^)(id, NSString *))reply {

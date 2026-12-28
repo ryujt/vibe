@@ -182,7 +182,7 @@ function bindComposer(key, submit, signal, revision) {
   form.onsubmit = event => {
     event.preventDefault();
     const input = field.value.trim();
-    if (input && !form.querySelector("button[type=submit]").disabled && canSubmit(input)) submit(input);
+    if (!form.querySelector("button[type=submit]").disabled && canSubmit(input)) submit(input);
   };
 }
 function publish(key, notice) {
@@ -193,6 +193,13 @@ function showNotice(key) {
   const notice = notices.get(key);
   if (notice) status($("#feedback"), notice.text, notice.failed);
 }
+function recordingNotice(result) {
+  if (result.recordingTranscribed === true) return "기기에서 인식한 음성 내용도 전달했어요.";
+  if (result.recordingTranscribed === false) {
+    return "음성을 글로 변환하지 못해 입력한 문구와 녹음 파일 경로를 전달했어요. 제한 모드에서는 음성을 확인할 수 없어요.";
+  }
+  return "";
+}
 async function sendTurn(key, input) {
   if (turns.has(key)) return;
   const controller = new AbortController();
@@ -200,16 +207,16 @@ async function sendTurn(key, input) {
   const version = toolsVersion(key);
   const requestId = previous?.input === input && previous.version === version ? previous.requestId : crypto.randomUUID();
   retryRequests.set(key, { input, version, requestId });
-  turns.set(key, { controller, input, id: requestId, started: Date.now() });
+  turns.set(key, { controller, input: input || "첨부한 녹음의 요청을 반영해 주세요.", id: requestId, started: Date.now() });
   drafts.delete(key);
   notices.delete(key);
   refresh();
   let notice;
   try {
-    await post(key + "/turns", { input, requestId, ...toolsPayload(key) }, controller.signal);
+    const result = await post(key + "/turns", { input, requestId, ...toolsPayload(key) }, controller.signal);
     clearTools(key);
     retryRequests.delete(key);
-    notice = { text: "" };
+    notice = { text: recordingNotice(result) };
   } catch (error) {
     drafts.set(key, input);
     notice = controller.signal.aborted ? { text: "작업을 취소했어요. 요청을 수정하거나 다시 보낼 수 있어요." } : { failed: true, text: errorText(error) };
@@ -473,7 +480,8 @@ async function documentScreen(ctx) {
       drafts.delete(draftKey);
       preparing.delete(key);
       if (screen === "") target = screenPath(key, saved.screenFiles.at(-1));
-      notice = { text: onSuccess ? onSuccess(saved) : exists ? "문서에 반영했어요." : "첫 문서를 작성했어요." };
+      const message = onSuccess ? onSuccess(saved) : exists ? "문서에 반영했어요." : "첫 문서를 작성했어요.";
+      notice = { text: [message, recordingNotice(saved)].filter(Boolean).join(" ") };
     } catch (error) {
       if (!input && errorText(error).startsWith("무엇을 만들고 싶나요?")) {
         preparing.add(key);
@@ -492,7 +500,7 @@ async function documentScreen(ctx) {
   // Don't discard an unsent instruction when the header action is used.
   const generateDefault = fallback => {
     const form = $("#composer");
-    if (form.elements.input.value.trim()) form.requestSubmit();
+    if (form.elements.input.value.trim() || !form.elements.input.required) form.requestSubmit();
     else generate(fallback);
   };
   if (id === "screens") {
@@ -521,14 +529,17 @@ async function documentScreen(ctx) {
     $("#progress-log").scrollIntoView({ block: "nearest" });
     document.querySelectorAll("#update-doc, #edit-doc, #create-doc").forEach(b => { b.disabled = true; });
   } else {
-    $("#edit-doc").onclick = edit;
+    // The inline editor replaces the reading view without a route change.
+    const reader = new AbortController();
+    ctx.signal.addEventListener("abort", () => reader.abort(), { once: true });
+    $("#edit-doc").onclick = () => { reader.abort(); edit(); };
     const create = $("#create-doc");
     // Let the service inspect the whole project. An old message must never
     // become a new instruction just because its room was opened last.
     if (create) create.onclick = () => generateDefault("");
     const update = $("#update-doc");
     if (update) update.onclick = () => generateDefault("프로젝트의 현재 상태와 요구사항을 반영해 이 문서를 업데이트해 주세요.");
-    bindComposer(key, generate, ctx.signal, doc.revision);
+    bindComposer(key, generate, reader.signal, doc.revision);
   }
   showNotice(key);
 }

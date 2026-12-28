@@ -56,9 +56,12 @@ otool -L "$git_bin" | awk '
 cp -R "$git_bundle/Helpers" "$git_bundle/Resources" "$app/Contents/"
 cp "$stage/src/packaging/git/build.py" "$stage/src/packaging/git/"*.tar.xz "$app/Contents/Resources/git/"
 codesign --force --sign - "$app/Contents/Helpers/git"
+if [[ -f "$app/Contents/Helpers/vibe-transcribe" ]]; then
+  codesign --force --sign - "$app/Contents/Helpers/vibe-transcribe"
+fi
 cp "$repo/target/package/release/vibe" "$app/Contents/MacOS/Vibe"
 cp "$repo/packaging/macos/Info.plist" "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+codesign --force --sign - --entitlements "$repo/packaging/macos/Entitlements.plist" "$app"
 codesign --verify --strict --deep "$app"
 pkgbuild --component "$app" --identifier dev.vibe.local --version 0.2.3 --install-location /Applications "$stage/Vibe.pkg"
 mv "$stage/Vibe.pkg" "$out/Vibe-macOS-$arch.pkg"

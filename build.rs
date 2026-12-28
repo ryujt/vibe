@@ -84,11 +84,61 @@ fn bundle_git() {
         output.join("Helpers/git").display()
     );
 }
+
+// The app and its normal CLI attachments still run on macOS 12. Build the
+// optional offline speech adapter when the SDK exposes SpeechTranscriber.
+fn build_transcriber() {
+    let source = "packaging/macos/Transcribe.swift";
+    println!("cargo:rerun-if-changed={source}");
+    let helper =
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("bundled-git/Helpers/vibe-transcribe");
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-version"])
+        .output()
+        .expect("read macOS SDK version");
+    let major = String::from_utf8_lossy(&sdk.stdout)
+        .split('.')
+        .next()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    if major < 26 {
+        if helper.exists() {
+            fs::remove_file(helper).unwrap();
+        }
+        println!("cargo:warning=On-device speech transcription requires the macOS 26 SDK");
+        return;
+    }
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    let arch = if arch == "aarch64" { "arm64" } else { &arch };
+    let status = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-O",
+            "-target",
+            &format!("{arch}-apple-macosx12.0"),
+            source,
+            "-o",
+        ])
+        .arg(helper)
+        .status()
+        .expect("compile local speech adapter");
+    assert!(status.success(), "failed to compile local speech adapter");
+}
 fn main() {
     bundle_git();
     embed("internal/agent/skills", "SKILLS");
     embed("web", "WEB");
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
+        build_transcriber();
+        // Source builds launched outside an app bundle also need a microphone
+        // usage description before WebKit can request access.
+        let plist = fs::canonicalize("packaging/macos/Info.plist").unwrap();
+        println!("cargo:rerun-if-changed=packaging/macos/Info.plist");
+        println!(
+            "cargo:rustc-link-arg-bin=vibe=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+            plist.display()
+        );
         println!("cargo:rerun-if-changed=packaging/macos/Desktop.m");
         cc::Build::new()
             .file("packaging/macos/Desktop.m")

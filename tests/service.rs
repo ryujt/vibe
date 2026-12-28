@@ -415,3 +415,6 @@ mod project_context;
 #[cfg(target_os = "macos")]
 #[path = "cases/marks.rs"]
 mod marks;
+
+#[path = "cases/recording.rs"]
+mod recording;
