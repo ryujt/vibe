@@ -26,3 +26,6 @@ rustc-ice-*.txt
 # Local executables and installer packages
 /vibe
 /dist/
+
+# macOS Finder metadata
+.DS_Store
