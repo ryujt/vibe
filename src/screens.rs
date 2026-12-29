@@ -128,7 +128,7 @@ impl Task {
         let instruction = match self {
             Self::Create => format!("프로젝트의 기능과 네비게이션, 요청에 맞춰 필요한 화면 목록과 각 화면을 설계하세요. {FORMAT}"),
             Self::Add(_) => format!("screenNames에 없는 새 화면 하나만 만드세요. document는 스타일 참조용입니다. {FORMAT}"),
-            Self::Edit { .. } => "screen에 지정된 화면의 document만 수정하세요. 제목과 코드 펜스 없이 수정된 HTML 전체만 반환하세요.".into(),
+            Self::Edit { .. } => format!("요청이 screen에 지정된 화면의 수정인지, 새 화면의 추가인지 먼저 판단하세요. 수정이면 document만 고치고 제목과 코드 펜스 없이 수정된 HTML 전체만 반환하세요. 기존 화면 안의 버튼·영역·상태 추가도 수정입니다. ‘○○ 화면을 추가해줘’처럼 별도의 화면을 요청하면 현재 화면 안에 넣지 말고 screenNames에 없는 이름으로 새 화면을 작성하세요. 이때 document는 스타일 참조용이며, 현재 화면도 바꿔야 할 때만 screen과 같은 이름으로 함께 반환하세요. 나머지 기존 화면은 반환하지 마세요. 새 화면이 있을 때의 형식: {FORMAT}"),
         };
         format!("{instruction} {HTML}")
     }
@@ -151,9 +151,36 @@ impl Task {
                 name,
                 html,
             } => {
-                validate_html(answer)?;
-                source.replace_range(html, answer);
-                Ok((source, format!("[{name}] {input}")))
+                if !answer.starts_with("## ") {
+                    validate_html(answer)?;
+                    source.replace_range(html, answer);
+                    return Ok((source, format!("[{name}] {input}")));
+                }
+                // The composer of an open screen can also ask for another screen.
+                // Only that screen may change, and siblings may not be replaced.
+                let items = parse(answer)?;
+                let existing: Vec<_> = blocks(&source)?.iter().map(|s| s.name.to_owned()).collect();
+                let mut edited = None;
+                let mut added = String::new();
+                for item in &items {
+                    let content = &answer[item.html.clone()];
+                    if item.name == name {
+                        edited = Some(content);
+                    } else if existing.iter().any(|s| s == item.name) {
+                        return Err(format!(
+                            "선택하지 않은 화면의 수정을 보류했습니다: {}",
+                            item.name
+                        ));
+                    } else {
+                        added += &format!("\n\n## {}\n```html\n{content}\n```", item.name);
+                    }
+                }
+                if let Some(content) = edited {
+                    source.replace_range(html, content);
+                }
+                source += &added;
+                let names: Vec<_> = items.iter().map(|s| s.name).collect();
+                Ok((source, format!("[{}] {input}", names.join(", "))))
             }
         }
     }

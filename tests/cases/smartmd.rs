@@ -280,6 +280,20 @@ async fn screen_design_in_webkit() {
         "<html><body>알림 내용</body></html>"
     );
     assert_eq!(fs::read_to_string(&second).unwrap(), revised);
+    fs::write(
+        root.join("bin/answer.json"),
+        json!({"result":"## 설정\n```html\n<html><body>설정 내용</body></html>\n```"}).to_string(),
+    )
+    .unwrap();
+    webkit::run(
+        root,
+        &reader,
+        "screens-browser.js",
+        json!({"docRoute":route,"step":5,"previewText":"설정 내용"}),
+    )
+    .await;
+    assert_eq!(fs::read_to_string(&second).unwrap(), revised);
+    assert!(path.join("04-설정.html").exists());
     let old = root.join("legacy");
     fs::create_dir_all(old.join("docs")).unwrap();
     fs::write(old.join("docs/screens.md"), original).unwrap();

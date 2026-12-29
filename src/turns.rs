@@ -93,7 +93,7 @@ pub async fn turn(
         if full_access {
             progress("모든 권한으로 프로젝트 폴더에서 작업 중");
             let prompt = format!(
-                "프로젝트 채팅입니다. Vibe가 각 요청의 Git 커밋을 main에 저장합니다. 작업 중 현재 브랜치를 유지하고 커밋은 Vibe에 맡기세요. 현재 프로젝트 소스는 작업 폴더에서 직접 확인하세요. 요청에 따라 직접 작업하고 실행한 명령과 확인한 결과를 한국어로 답하세요. 개발 서버를 요청하면 백그라운드에서 시작하고 접속을 확인하세요. 답변은 Markdown으로 작성하세요.{guidance}{voice}\n{body}"
+                "프로젝트 채팅입니다. Vibe가 각 요청의 Git 커밋을 main에 저장합니다. 작업 중 현재 브랜치를 유지하고 커밋은 Vibe에 맡기세요. 현재 프로젝트 소스는 작업 폴더에서 직접 확인하세요. 요청에 따라 직접 작업하고 실행한 명령과 확인한 결과를 한국어로 답하세요. 개발 서버를 요청하면 백그라운드에서 시작하고 접속을 확인하세요. 답변은 Markdown으로 작성하세요. 설계 문서를 만들거나 수정하면 앱의 문서 목록에 표시되도록 docs/goal.md, docs/features.md, docs/events.md, docs/navigation.md, docs/jobflow.md에 저장하고, 화면 설계는 화면마다 docs/screens/01-화면 이름.html처럼 다음 순번을 붙인 독립된 HTML 파일로 저장하세요.{guidance}{voice}\n{body}"
             );
             let answer = agent::ask(data, Some(&dir), &prompt, &mut index, report).await?;
             workspace::project_path(data, id)?;

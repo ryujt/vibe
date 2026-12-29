@@ -181,7 +181,8 @@ impl Plan {
         if content.len() > LIMIT {
             return Err(INVALID.into());
         }
-        if !migrating && !previous.is_empty() && writes.len() > 1 {
+        // Any number of new files can be rolled back, but only one replacement can be last.
+        if writes.iter().filter(|(_, _, create)| !create).count() > 1 {
             return Err("한 번에 한 화면만 수정해 주세요.".into());
         }
         Ok(Self {
@@ -206,31 +207,39 @@ impl Plan {
         docs.create_dir(&staging).map_err(err)?;
         let result = (|| {
             let dir = docs.open_dir(&staging).map_err(err)?;
-            for (name, html, _) in &self.writes {
+            for (name, html, _) in self.writes.iter().filter(|w| w.2) {
                 write_atomic(&dir, name, html, true, || Ok(()))?;
             }
             check()?;
             let Some(dest) = &existing else {
                 return docs.rename(&staging, docs, FOLDER).map_err(err);
             };
-            // An existing directory can contain unrelated assets. Link only
-            // new files, rolling back our own links on a name collision.
-            for (i, (name, _, _)) in self.writes.iter().enumerate() {
-                if let Err(error) = dir.hard_link(name, dest, name) {
-                    use cap_std::fs::MetadataExt;
-                    for (path, _, _) in &self.writes[..i] {
-                        let src = dir.metadata(path).map_err(err)?;
-                        if dest
-                            .symlink_metadata(path)
-                            .is_ok_and(|m| m.dev() == src.dev() && m.ino() == src.ino())
-                        {
-                            dest.remove_file(path).map_err(err)?;
-                        }
+            // An existing directory can contain unrelated assets. Link only new
+            // files, then replace the edited one. Any failure removes our own links.
+            let mut linked = Vec::new();
+            let published = (|| {
+                for (name, _, _) in self.writes.iter().filter(|w| w.2) {
+                    dir.hard_link(name, dest, name).map_err(err)?;
+                    linked.push(name);
+                }
+                match self.writes.iter().find(|w| !w.2) {
+                    Some((name, html, _)) => write_atomic(dest, name, html, false, || Ok(())),
+                    None => Ok(()),
+                }
+            })();
+            if published.is_err() {
+                use cap_std::fs::MetadataExt;
+                for path in linked {
+                    let src = dir.metadata(path).map_err(err)?;
+                    if dest
+                        .symlink_metadata(path)
+                        .is_ok_and(|m| m.dev() == src.dev() && m.ino() == src.ino())
+                    {
+                        dest.remove_file(path).map_err(err)?;
                     }
-                    return Err(err(error));
                 }
             }
-            Ok(())
+            published
         })();
         if existing.is_some() || result.is_err() {
             let _ = docs.remove_dir_all(&staging);

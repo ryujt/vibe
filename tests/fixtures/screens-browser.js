@@ -63,6 +63,17 @@ if (step === 3) {
     await loaded();
     return "화면별 HTML 직접 작성 및 수정";
 }
+if (step === 5) {
+    await select(1);
+    const count = links().length;
+    type("설정 화면을 추가해줘");
+    $("#composer button[type=submit]").click();
+    await waitFor(() => frame()?.title === "설정 미리보기" && !field().disabled);
+    check(links().length === count + 1 && $(".screen-files .active").textContent === "04-설정.html", "added file in the sidebar");
+    check($("#feedback").textContent.includes("새 화면을 추가"), "added notice");
+    await loaded();
+    return "열린 화면의 입력창에서 새 화면 추가";
+}
 check($("#sidebar .screen-files").previousElementSibling.textContent === "화면 설계", "menu");
 check(links().map(a => a.textContent).join("|") === "01-홈.html|02-지도.html", "numbered filenames");
 check(!$(".reading .screen-list"), "duplicate list");

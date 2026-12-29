@@ -489,6 +489,39 @@ async fn screen_edits_are_scoped_and_revision_checked() {
     .await
     .contains("변경"));
     assert_eq!(app.get(&doc).await["content"], edited["content"]);
+
+    // A request for another screen becomes its own file, even from an open screen.
+    let start = "## 시작\n```html\n<html><body>START</body></html>\n```";
+    answer(root, start);
+    let added = app
+        .post(
+            &generate,
+            json!({"revision":edited["revision"],"screen":"상세","input":"시작 화면을 추가해줘"}),
+        )
+        .await;
+    let files = json!(["01-홈.html", "02-상세.html", "03-시작.html"]);
+    assert_eq!(added["screenFiles"], files);
+    assert_eq!(
+        added["content"],
+        format!("{}\n\n{start}", edited["content"].as_str().unwrap())
+    );
+    assert_eq!(added["history"][0]["input"], "[시작] 시작 화면을 추가해줘");
+    let listed = app.get(&format!("{base}/documents")).await;
+    assert_eq!(listed[5]["screenFiles"], files);
+
+    // The open screen may change in the same answer, but its siblings may not.
+    let linked = "## 상세\n```html\n<html><body>LINKED</body></html>\n```";
+    let end = "## 결과\n```html\n<html><body>END</body></html>\n```";
+    answer(root, &format!("{linked}\n\n{end}\n\n{first}"));
+    let request = json!({"revision":added["revision"],"screen":"상세","input":"결과 화면 추가"});
+    let message = rejected(&app, Method::POST, &generate, request.clone()).await;
+    assert!(message.contains("보류"), "{message}");
+    answer(root, &format!("{linked}\n\n{end}"));
+    let both = app.post(&generate, request).await;
+    assert_eq!(
+        both["content"],
+        format!("{first}\n\n{linked}\n\n{start}\n\n{end}")
+    );
 }
 
 #[tokio::test]

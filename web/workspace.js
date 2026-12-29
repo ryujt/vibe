@@ -479,8 +479,9 @@ async function documentScreen(ctx) {
       clearTools(draftKey);
       drafts.delete(draftKey);
       preparing.delete(key);
-      if (screen === "") target = screenPath(key, saved.screenFiles.at(-1));
-      const message = onSuccess ? onSuccess(saved) : exists ? "문서에 반영했어요." : "첫 문서를 작성했어요.";
+      const added = screen === undefined ? [] : (saved.screenFiles || []).filter(file => !(doc.screenFiles || []).includes(file));
+      if (added.length) target = screenPath(key, added[0]);
+      const message = onSuccess ? onSuccess(saved, added) : exists ? "문서에 반영했어요." : "첫 문서를 작성했어요.";
       notice = { text: [message, recordingNotice(saved)].filter(Boolean).join(" ") };
     } catch (error) {
       if (!input && errorText(error).startsWith("무엇을 만들고 싶나요?")) {

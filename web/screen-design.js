@@ -122,8 +122,9 @@ export function screenDesign({ key, view, file, doc, ask, busy, generate, genera
   const draftKey = name ? screenPath(key, files[index]) : view;
   bindComposer(draftKey, input => generate(input, {
     screen: initial ? undefined : name || "", draftKey,
-    onSuccess(result) {
+    onSuccess(result, added) {
       if (result.history?.[0]?.status === "unchanged") return "화면에 변경된 내용이 없어요.";
+      if (name && added.length) return `새 화면을 추가했어요. ${added.join(", ")}`;
       return name ? `‘${name}’에 요청을 반영했어요.` : "화면을 생성했어요.";
     },
   }), doc.screenRevisions?.[index]);
