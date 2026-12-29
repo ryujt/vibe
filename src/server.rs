@@ -1,6 +1,6 @@
 use crate::{
-    agent, jobs::Jobs, project_request::Request as ProjectRequest, site, turns, workspace,
-    Instance, Result,
+    agent, jobs::Jobs, presence::Presence, project_request::Request as ProjectRequest, site, turns,
+    workspace, Instance, Result,
 };
 use axum::{
     body::{to_bytes, Body},
@@ -27,6 +27,7 @@ pub(crate) struct App {
     activation: String,
     cookie: String,
     headless: bool,
+    presence: Option<Arc<Presence>>,
     grants: Mutex<HashMap<String, Instant>>,
 }
 impl App {
@@ -39,7 +40,13 @@ impl App {
             .clone()
     }
 }
-pub fn router(data: PathBuf, i: &Instance, grant: String, headless: bool) -> Router {
+pub fn router(
+    data: PathBuf,
+    i: &Instance,
+    grant: String,
+    headless: bool,
+    presence: Option<Arc<Presence>>,
+) -> Router {
     let host = i.host();
     let app = Arc::new(App {
         data,
@@ -50,6 +57,7 @@ pub fn router(data: PathBuf, i: &Instance, grant: String, headless: bool) -> Rou
         host,
         activation: i.key.clone(),
         headless,
+        presence,
         grants: Mutex::new(HashMap::from([(
             grant,
             Instant::now() + Duration::from_secs(24 * 3600),
@@ -142,6 +150,9 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
         let mut grants = app.grants.lock().unwrap();
         grants.retain(|_, until| *until > Instant::now());
         grants.insert(token.clone(), Instant::now() + Duration::from_secs(60));
+        if let Some(presence) = &app.presence {
+            presence.extend(Duration::from_secs(60));
+        }
         #[cfg(target_os = "macos")]
         if !app.headless && header(h, "x-vibe-show") == "1" {
             crate::desktop::show()
@@ -251,6 +262,13 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
         return match workspace::read_image(&app.data, id, &query.path) {
             Ok((mime, bytes)) => ([("content-type", mime)], Body::from(bytes)).into_response(),
             Err(_) => StatusCode::NOT_FOUND.into_response(),
+        };
+    }
+    if method == Method::GET && parts == ["presence"] {
+        // 204 tells EventSource not to reconnect when nothing waits for the page to close.
+        return match &app.presence {
+            Some(presence) => presence.stream(),
+            None => StatusCode::NO_CONTENT.into_response(),
         };
     }
     if let ["projects", id, "events"] = parts.as_slice() {

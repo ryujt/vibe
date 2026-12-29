@@ -6,6 +6,7 @@ mod desktop;
 mod git_binary;
 mod history;
 mod jobs;
+mod presence;
 mod project_request;
 mod screens;
 mod server;
@@ -43,6 +44,7 @@ struct Options {
     data: PathBuf,
     port: u16,
     headless: bool,
+    exit_on_close: bool,
 }
 fn options() -> Result<Options> {
     let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
@@ -59,6 +61,7 @@ fn options() -> Result<Options> {
         data: config.join("Vibe"),
         port: 0,
         headless: !cfg!(target_os = "macos"),
+        exit_on_close: false,
     };
     let mut args = env::args_os().skip(1);
     while let Some(flag) = args.next() {
@@ -73,12 +76,13 @@ fn options() -> Result<Options> {
                     .ok_or("포트 번호가 필요합니다.")?
             }
             Some("--headless" | "--no-open" | "-no-open") => o.headless = true,
+            Some("--exit-on-close") => o.exit_on_close = true,
             Some("--version" | "-V") => {
                 println!("Vibe {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0)
             }
             Some("--help" | "-h") => {
-                println!("Vibe [--data 폴더] [--port 포트] [--headless]\n기본 실행은 macOS에서 Vibe 작업 창을 엽니다.");
+                println!("Vibe [--data 폴더] [--port 포트] [--headless] [--exit-on-close]\n기본 실행은 macOS에서 Vibe 작업 창을 엽니다.\n--exit-on-close: --headless 실행에서 브라우저의 Vibe 탭을 모두 닫으면 종료합니다.");
                 std::process::exit(0)
             }
             Some(arg) if arg.starts_with("-psn_") => {}
@@ -212,7 +216,8 @@ fn run() -> Result<()> {
     };
     let grant = token();
     let url = format!("http://{}/open/{grant}", inst.host());
-    let app = server::router(data, &inst, grant, opts.headless);
+    let presence = (opts.headless && opts.exit_on_close).then(presence::Presence::new);
+    let app = server::router(data, &inst, grant, opts.headless, presence.clone());
     save_json(&info, &inst)?;
     let (shutdown, stop) = tokio::sync::oneshot::channel::<()>();
     let service = rt.spawn(async move {
@@ -224,16 +229,22 @@ fn run() -> Result<()> {
     });
     let ui_result = if opts.headless {
         println!("Vibe 열기 {url}");
+        let closed = async {
+            match &presence {
+                Some(presence) => presence.closed().await,
+                None => std::future::pending().await,
+            }
+        };
         rt.block_on(async {
             #[cfg(unix)]
             {
                 let mut term =
                     tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
                         .map_err(|e| e.to_string())?;
-                tokio::select! { _=term.recv()=>{}, _=tokio::signal::ctrl_c()=>{} }
+                tokio::select! { _=term.recv()=>{}, _=tokio::signal::ctrl_c()=>{}, _=closed=>{} }
             }
             #[cfg(not(unix))]
-            tokio::signal::ctrl_c().await.map_err(|e| e.to_string())?;
+            tokio::select! { r=tokio::signal::ctrl_c()=>r.map_err(|e| e.to_string())?, _=closed=>{} }
             Ok(())
         })
     } else {

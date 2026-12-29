@@ -18,6 +18,9 @@ struct Service {
 
 impl Service {
     async fn start(root: &Path) -> Self {
+        Self::start_with(root, &[]).await
+    }
+    async fn start_with(root: &Path, options: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_vibe"))
             .env_clear()
             .env("HOME", root)
@@ -28,6 +31,7 @@ impl Service {
             .arg(root.join("data"))
             .arg("--port")
             .arg("0")
+            .args(options)
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .kill_on_drop(true)

@@ -224,3 +224,37 @@ async fn fresh_opens_setup_and_configured_projects_open_with_a_missing_cli_or_ol
     assert!(!installed.exists());
     app.child.kill().await.unwrap();
 }
+
+#[tokio::test]
+async fn exits_after_the_last_page_closes_only_when_requested() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_providers(root);
+    let open = |app: &Service| {
+        app.http
+            .get(format!("{}/api/presence", app.origin))
+            .header("cookie", &app.cookie)
+            .timeout(Duration::from_secs(60))
+            .send()
+    };
+    let mut app = Service::start(root).await;
+    assert_eq!(open(&app).await.unwrap().status(), StatusCode::NO_CONTENT);
+    app.child.kill().await.unwrap();
+
+    let mut app = Service::start_with(root, &["--exit-on-close"]).await;
+    let page = open(&app).await.unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    drop(page);
+    // A reload reconnects before the service gives up on the page.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let page = open(&app).await.unwrap();
+    let waited = tokio::time::timeout(Duration::from_secs(12), app.child.wait()).await;
+    assert!(waited.is_err(), "service stopped while a page was open");
+    drop(page);
+    let status = tokio::time::timeout(Duration::from_secs(20), app.child.wait())
+        .await
+        .expect("service kept running after its last page closed")
+        .unwrap();
+    assert!(status.success());
+    assert!(!root.join("data/instance.json").exists());
+}

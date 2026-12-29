@@ -66,3 +66,9 @@ async function render() {
 window.addEventListener("hashchange", render);
 window.addEventListener("vibe-refresh", render);
 render();
+
+// The launcher may stop Vibe after its last page closes. One tab holds the connection
+// for the browser so that many tabs do not use up its per-host connection limit.
+const stayOpen = () => new Promise(() => { window.vibePresence = new EventSource("/api/presence"); });
+if (navigator.locks) navigator.locks.request("vibe-presence", stayOpen).catch(stayOpen);
+else stayOpen();

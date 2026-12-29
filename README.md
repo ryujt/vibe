@@ -97,7 +97,7 @@ cargo test --locked
 cargo clippy --locked --all-targets
 ```
 
-`./scripts/run.sh`는 Rust 바이너리를 빌드한 뒤 실행합니다. UI 없이 검증할 때는 `./scripts/run.sh --headless --data /path/to/data`를 실행하고 출력된 일회용 주소로 접속하세요. 기본 데이터 위치는 `~/Library/Application Support/Vibe`이며 이전 버전의 프로젝트 목록, 대화, 문서와 스킬 설치 기록을 이어서 사용합니다. 개발 실행에는 저장소에 포함된 스킬 스냅샷을 사용합니다. 개발용 스냅샷도 갱신하려면 `python3 scripts/sync-skills.py /path/to/project-guides`를 실행하세요.
+`./scripts/run.sh`는 Rust 바이너리를 빌드한 뒤 백그라운드에서 실행하고 바로 프롬프트로 돌아옵니다. Vibe 창을 닫으면 프로세스도 종료됩니다. 실행 로그는 `target/vibe.log`에 남습니다. UI 없이 검증할 때는 `./scripts/run.sh --headless --data /path/to/data`를 실행하고 출력된 일회용 주소로 접속하세요. `--headless` 실행은 터미널에서 Ctrl+C를 누를 때까지 유지됩니다. 기본 데이터 위치는 `~/Library/Application Support/Vibe`이며 이전 버전의 프로젝트 목록, 대화, 문서와 스킬 설치 기록을 이어서 사용합니다. 개발 실행에는 저장소에 포함된 스킬 스냅샷을 사용합니다. 개발용 스냅샷도 갱신하려면 `python3 scripts/sync-skills.py /path/to/project-guides`를 실행하세요.
 
 ### Windows PowerShell에서 실행하기
 
@@ -109,7 +109,9 @@ cargo clippy --locked --all-targets
 .\scripts\run.ps1
 ```
 
-브라우저를 직접 열려면 `.\scripts\run.ps1 --headless --port 8080`을 실행하고 출력된 일회용 주소를 여세요. 실행을 끝낼 때는 PowerShell에서 Ctrl+C를 누르세요. 기본 데이터는 WSL의 `~/.config/Vibe`, 빌드 결과는 `~/.cache/vibe` 아래에 저장됩니다. `--data`에는 WSL 경로나 `'C:\Users\me\Vibe Data'` 같은 Windows 드라이브 경로를 지정할 수 있습니다. 프로젝트를 연결할 때는 `/mnt/c/Projects/example` 같은 WSL 경로를 입력하세요.
+빌드가 끝나면 Vibe가 백그라운드에서 시작되고 바로 프롬프트로 돌아옵니다. 브라우저의 Vibe 탭을 모두 닫으면 약 10초 뒤 프로세스가 종료됩니다. 진행 중인 에이전트 작업도 함께 중단됩니다. 처음 5분 안에 주소를 열지 않아도 종료됩니다.
+
+브라우저를 직접 열려면 `.\scripts\run.ps1 --headless --port 8080`을 실행하고 출력된 일회용 주소를 여세요. 이 방식은 포그라운드에서 실행되며, 끝낼 때는 PowerShell에서 Ctrl+C를 누르세요. 기본 데이터는 WSL의 `~/.config/Vibe`, 빌드 결과는 `~/.cache/vibe` 아래에 저장됩니다. `--data`에는 WSL 경로나 `'C:\Users\me\Vibe Data'` 같은 Windows 드라이브 경로를 지정할 수 있습니다. 프로젝트를 연결할 때는 `/mnt/c/Projects/example` 같은 WSL 경로를 입력하세요.
 
 PowerShell 실행 정책에서 스크립트를 차단하면 WSL 터미널에서 저장소 루트로 이동해 `bash ./scripts/run.sh`를 실행하세요. 주소가 출력되는데 Windows 브라우저가 연결되지 않으면 [WSL의 localhost 연결 설정](https://learn.microsoft.com/ko-kr/windows/wsl/networking)을 확인하세요.
 
