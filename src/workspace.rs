@@ -110,12 +110,58 @@ fn real_dir(path: &Path) -> R<PathBuf> {
     }
     Ok(path)
 }
+/// Device numbers can change after a reboot or remount, but a volume UUID does not.
+#[cfg(target_os = "macos")]
+fn volume_uuid(file: &fs::File) -> Option<Uuid> {
+    use std::os::fd::AsRawFd;
+    #[repr(C, packed(4))]
+    struct Reply {
+        length: u32,
+        uuid: [u8; 16],
+    }
+    // SAFETY: Both calls write only to local buffers of the sizes passed to them.
+    // Volume attributes must be requested through the mount point.
+    unsafe {
+        let mut volume: libc::statfs = std::mem::zeroed();
+        if libc::fstatfs(file.as_raw_fd(), &mut volume) != 0 {
+            return None;
+        }
+        let mut request: libc::attrlist = std::mem::zeroed();
+        request.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+        request.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID;
+        let mut reply: Reply = std::mem::zeroed();
+        let size = std::mem::size_of::<Reply>();
+        let status = libc::getattrlist(
+            volume.f_mntonname.as_ptr(),
+            (&raw mut request).cast(),
+            (&raw mut reply).cast(),
+            size,
+            0,
+        );
+        let uuid = Uuid::from_bytes(reply.uuid);
+        (status == 0 && reply.length as usize == size && !uuid.is_nil()).then_some(uuid)
+    }
+}
+/// Match the folder at a project's registered path when only its device number changed.
+/// Two different volume UUIDs never match.
+fn renumbered(saved: &str, current: &str) -> bool {
+    match (saved.split_once(':'), current.split_once(':')) {
+        (Some((old, inode)), Some((new, current))) => {
+            inode == current && !(old.contains('-') && new.contains('-'))
+        }
+        _ => false,
+    }
+}
 fn identity(dir: &Dir) -> R<String> {
     let f = dir.try_clone().map_err(err)?.into_std_file();
     let m = f.metadata().map_err(err)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        #[cfg(target_os = "macos")]
+        if let Some(uuid) = volume_uuid(&f) {
+            return Ok(format!("{uuid}:{:x}", m.ino()));
+        }
         Ok(format!("{:x}:{:x}", m.dev(), m.ino()))
     }
     #[cfg(not(unix))]
@@ -153,6 +199,13 @@ fn load(data: &Path) -> R<Catalog> {
             if let Ok(path) = real_dir(&p.path) {
                 if let Ok(id) = open(&path).and_then(|dir| identity(&dir)) {
                     p.path = path;
+                    p.identity = id;
+                    changed = true;
+                }
+            }
+        } else if !p.identity.contains('-') {
+            if let Ok(id) = open(&p.path).and_then(|dir| identity(&dir)) {
+                if id != p.identity && renumbered(&p.identity, &id) {
                     p.identity = id;
                     changed = true;
                 }

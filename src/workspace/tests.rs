@@ -244,3 +244,43 @@ fn numbered_screen_creation_preserves_unmanaged_files_and_rejects_collisions() {
     );
     assert!(!project.join("docs/screens.md").exists());
 }
+
+#[test]
+fn project_survives_a_changed_device_number_but_not_a_replaced_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let folder = tmp.path().join("project");
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir(&folder).unwrap();
+    let project = registration(&data, "Test", folder.to_str().unwrap(), None).unwrap();
+    let id = project["id"].as_str().unwrap();
+    let file = data.join("workspace.json");
+    let read = || -> Value { serde_json::from_slice(&fs::read(&file).unwrap()).unwrap() };
+    let current = read()["projects"][0]["identity"].clone();
+    let inode = current
+        .as_str()
+        .unwrap()
+        .split_once(':')
+        .unwrap()
+        .1
+        .to_owned();
+    #[cfg(target_os = "macos")]
+    assert!(current.as_str().unwrap().contains('-'), "no volume UUID");
+
+    let replace_identity = |value: String| {
+        let mut catalog = read();
+        catalog["projects"][0]["identity"] = json!(value);
+        save_json(&file, &catalog).unwrap();
+    };
+    replace_identity(format!("fffffff:{inode}"));
+    assert!(project_path(&data, id).is_ok());
+    assert_eq!(read()["projects"][0]["identity"], current);
+
+    replace_identity("fffffff:1".into());
+    assert_eq!(project_path(&data, id).unwrap_err(), LOCATION);
+    #[cfg(target_os = "macos")]
+    {
+        replace_identity(format!("{}:{inode}", Uuid::new_v4()));
+        assert_eq!(project_path(&data, id).unwrap_err(), LOCATION);
+    }
+}
