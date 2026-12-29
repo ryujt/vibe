@@ -2,6 +2,8 @@
 
 Vibe는 설치된 Claude Code, Codex CLI 또는 Gemini CLI를 사용해 대화로 정적 웹 앱이나 Node.js·React 프로젝트를 만드는 Rust 기반 macOS 데스크톱 앱입니다. 실행하면 작업 창이 열립니다. 같은 창에서 프로젝트를 선택하고, 설정을 바꾸고, 대화와 문서를 편집하고, 빌드한 웹 앱을 미리 볼 수 있습니다.
 
+[비개발자를 위한 바이브 코딩 추천 프로젝트 30개](docs/vibe-workshop.md)
+
 ## macOS 설치본 만들기
 
 Rust 1.90 이상과 Cargo, Python 3, Xcode Command Line Tools와 `project-guides` 작업 폴더가 필요합니다.
