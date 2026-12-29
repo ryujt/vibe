@@ -12,7 +12,7 @@ Rust 1.90 이상과 Cargo, Python 3, Xcode Command Line Tools와 `project-guides
 
 패키징 스크립트는 상위 디렉터리에서 `project-guides`를 찾습니다. 다른 위치에 있으면 `VIBE_PROJECT_GUIDES=/path/to/project-guides ./scripts/package-macos.sh`로 지정하세요. **빌드할 때마다 원본 작업 폴더의 설치기로 스킬을 새로 추출**합니다. 이때 원본 설치기의 `--smartmd` 옵션으로 앱 전용 스킬을 생성합니다. 커밋하기 전의 가이드 수정도 반영되며, 원본을 찾지 못하면 빌드를 중단합니다.
 
-현재 Mac의 아키텍처에 맞는 `dist/Vibe-macOS-arm64.pkg` 또는 `dist/Vibe-macOS-x86_64.pkg`가 생성됩니다. 패키지를 열어 설치한 뒤 응용 프로그램의 **Vibe**를 실행하세요. 처음 실행하면 설정 화면이 열리고, 에이전트 설정을 마친 다음부터는 프로젝트 목록이 열립니다. 작업 창을 닫으면 앱이 종료됩니다. 로컬 빌드는 앱에 ad-hoc 서명을 적용합니다. 외부 배포용 Developer ID 서명과 Apple 공증은 별도입니다.
+현재 Mac의 아키텍처에 맞는 `dist/Vibe-macOS-arm64.pkg` 또는 `dist/Vibe-macOS-x86_64.pkg`가 생성됩니다. 패키지를 열어 설치한 뒤 응용 프로그램의 **Vibe**를 실행하세요. 처음 실행하면 설정 화면이 열리고, 에이전트 설정을 마친 다음부터는 프로젝트 목록이 열립니다. 작업 창을 닫으면 앱이 종료됩니다. 키체인에 Developer ID Application과 Developer ID Installer 인증서가 모두 있으면 앱과 패키지에 각각 서명합니다. 인증서가 여러 개면 `VIBE_SIGN_APP`과 `VIBE_SIGN_INSTALLER`로 이름을 지정하세요. 인증서가 없거나 `VIBE_SIGN=adhoc`을 지정하면 앱에 ad-hoc 서명만 적용합니다. 다른 Mac에 배포할 때 필요한 Apple 공증은 별도입니다.
 
 ## 처음 사용하기
 

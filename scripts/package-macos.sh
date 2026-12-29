@@ -18,6 +18,23 @@ out=${VIBE_DIST_DIR:-"$repo/dist"}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 arch=$(uname -m)
+# Sign with the Developer ID certificates in the keychain when both exist.
+# VIBE_SIGN=adhoc builds a package for this Mac only.
+identity() {
+  security find-identity -v | sed -n "s/.*\"\($1: .*\)\"\$/\1/p" | head -n 1
+}
+app_identity=${VIBE_SIGN_APP:-$(identity "Developer ID Application")}
+pkg_identity=${VIBE_SIGN_INSTALLER:-$(identity "Developer ID Installer")}
+if [[ "${VIBE_SIGN:-}" == adhoc || -z "$app_identity" || -z "$pkg_identity" ]]; then
+  echo "ad-hoc 서명으로 만듭니다. 이 패키지는 다른 Mac에서 차단될 수 있습니다." >&2
+  sign=(codesign --force --sign -)
+  pkg_sign=()
+else
+  echo "서명: $app_identity / $pkg_identity" >&2
+  # The hardened runtime and a secure timestamp are required for notarization.
+  sign=(codesign --force --options runtime --timestamp --sign "$app_identity")
+  pkg_sign=(--sign "$pkg_identity" --timestamp)
+fi
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Vibe.app"
@@ -55,14 +72,16 @@ otool -L "$git_bin" | awk '
 '
 cp -R "$git_bundle/Helpers" "$git_bundle/Resources" "$app/Contents/"
 cp "$stage/src/packaging/git/build.py" "$stage/src/packaging/git/"*.tar.xz "$app/Contents/Resources/git/"
-codesign --force --sign - "$app/Contents/Helpers/git"
+"${sign[@]}" "$app/Contents/Helpers/git"
 if [[ -f "$app/Contents/Helpers/vibe-transcribe" ]]; then
-  codesign --force --sign - "$app/Contents/Helpers/vibe-transcribe"
+  "${sign[@]}" "$app/Contents/Helpers/vibe-transcribe"
 fi
 cp "$repo/target/package/release/vibe" "$app/Contents/MacOS/Vibe"
 cp "$repo/packaging/macos/Info.plist" "$app/Contents/Info.plist"
-codesign --force --sign - --entitlements "$repo/packaging/macos/Entitlements.plist" "$app"
+cp "$repo/packaging/macos/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+"${sign[@]}" --entitlements "$repo/packaging/macos/Entitlements.plist" "$app"
 codesign --verify --strict --deep "$app"
-pkgbuild --component "$app" --identifier dev.vibe.local --version 0.2.3 --install-location /Applications "$stage/Vibe.pkg"
+pkgbuild --component "$app" --identifier dev.vibe.local --version 0.2.3 --install-location /Applications \
+  ${pkg_sign[@]+"${pkg_sign[@]}"} "$stage/Vibe.pkg"
 mv "$stage/Vibe.pkg" "$out/Vibe-macOS-$arch.pkg"
 printf '%s\n' "$out/Vibe-macOS-$arch.pkg"

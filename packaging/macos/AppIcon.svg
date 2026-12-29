@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Source of AppIcon.icns. The 824px tile follows the macOS icon grid. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#21675f"/>
+      <stop offset="1" stop-color="#123f3a"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <path d="M338 392 L476 670 L640 392" fill="none" stroke="#fafbf8" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="716" cy="676" r="50" fill="#f0b35a"/>
+</svg>
