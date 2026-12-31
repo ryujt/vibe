@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 
@@ -18,7 +18,10 @@ use std::{
 // snapshots, releasing the mutex before starting any child process.
 static RECEIPTS: Mutex<()> = Mutex::new(());
 
-fn private_temp(prefix: &str, parent: Option<&Path>) -> Result<tempfile::TempDir, String> {
+pub(crate) fn private_temp(
+    prefix: &str,
+    parent: Option<&Path>,
+) -> Result<tempfile::TempDir, String> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(prefix);
     #[cfg(unix)]
@@ -112,6 +115,7 @@ pub async fn ask(
     data: &Path,
     project: Option<&Path>,
     prompt: &str,
+    images: &[PathBuf],
     index: &mut Index,
     progress: impl Fn(Update<'_>),
 ) -> Result<String, String> {
@@ -166,7 +170,8 @@ Application request:
             "조회한 자료를 전달하고 다음 응답 대기"
         };
         progress(Update::Step(&format!("{} · {phase}", providers::name(&id))));
-        let answer = providers::invoke(&id, dir, project.is_some(), &input, &progress).await?;
+        let answer =
+            providers::invoke(&id, dir, project.is_some(), &input, images, &progress).await?;
         let Some(request) = lookup_request(&answer)? else {
             return Ok(answer);
         };

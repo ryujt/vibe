@@ -312,7 +312,7 @@ const JobFlowToSVG = {
     objects.forEach(o => {
       const s = objectHeader[o];
       const headerFontSize = this.calculateFontSize(o, s.width, s.height);
-      svg += this.drawObjectHeader(s, o, headerFontSize, o === orchestrator);
+      svg += this.labeled(o, this.drawObjectHeader(s, o, headerFontSize, o === orchestrator));
       svg += `<line x1="${s.x}" y1="${s.height}" x2="${s.x}" y2="${svgHeight}" stroke="gray"/>`;
       svg += `<line x1="${s.x + s.width}" y1="${s.height}" x2="${s.x + s.width}" y2="${svgHeight}" stroke="gray"/>`;
     });
@@ -345,7 +345,7 @@ const JobFlowToSVG = {
     shapesByCell.forEach(s => {
       const x = s.col * OBJECT_WIDTH + SHAPE_LEFT_MARGIN;
       const y = yBase + s.row * VERTICAL_GAP;
-      svg += this.drawShape(x, y, SHAPE_WIDTH, SHAPE_HEIGHT, s.text, s.type);
+      svg += this.labeled(this.keyLabel(s.key), this.drawShape(x, y, SHAPE_WIDTH, SHAPE_HEIGHT, s.text, s.type));
     });
     edges.forEach(e => {
       if (!e.to.dummy) {
@@ -355,15 +355,20 @@ const JobFlowToSVG = {
         const ty = yBase + e.to.row * VERTICAL_GAP;
         const fromShape = { x: fx, y: fy, width: SHAPE_WIDTH, height: SHAPE_HEIGHT };
         const toShape = { x: tx, y: ty, width: SHAPE_WIDTH, height: SHAPE_HEIGHT };
-        if (e.bent) {
-          svg += this.drawBentArrow(fromShape, toShape, e.bentIndex, VERTICAL_GAP);
-        } else {
-          svg += this.drawArrowBetweenShapes(fromShape, toShape);
-        }
+        svg += this.labeled(`${this.keyLabel(e.from.key)} → ${this.keyLabel(e.to.key)}`,
+          e.bent ? this.drawBentArrow(fromShape, toShape, e.bentIndex, VERTICAL_GAP)
+            : this.drawArrowBetweenShapes(fromShape, toShape), ' data-mark-edge=""');
       }
     });
     svg += `</svg>`;
     return svg;
+  },
+  // Lets an arrow or area (mark-layer.js) name the shape or connection it points at.
+  labeled(label, content, attrs = '') {
+    return `<g data-mark-label="${this.escapeXml(label)}"${attrs}>${content}</g>`;
+  },
+  keyLabel(key) {
+    return key.replace(/\.+$/, '');
   },
   getShapeType(action) {
     const parts = action.split('.').map(p => p.replace(/\*+$/, ''));

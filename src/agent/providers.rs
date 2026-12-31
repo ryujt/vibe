@@ -1,5 +1,6 @@
 use super::process::{run, run_observed, OutputLine};
 use super::{preview, Update};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -229,14 +230,60 @@ fn gemini_profile(dir: &Path) -> Result<tempfile::TempDir, String> {
     Ok(home)
 }
 
+// Attach pictures to the request itself. A restricted agent has no tool to
+// open a file, and a path alone would leave it unable to see them.
+fn claude_message(input: &str, images: &[PathBuf]) -> Result<String, String> {
+    let mut content = vec![json!({"type":"text", "text":input})];
+    for path in images {
+        let data = STANDARD.encode(fs::read(path).map_err(|e| e.to_string())?);
+        content.push(json!({"type":"image", "source":{"type":"base64", "media_type":"image/png", "data":data}}));
+    }
+    let message = json!({"type":"user", "message":{"role":"user", "content":content}});
+    Ok(format!("{message}\n"))
+}
+
+fn image_args(id: &str, images: &[PathBuf]) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    let mut prompt = "Read the request supplied on standard input.".to_owned();
+    for path in images {
+        let path = path.to_str().ok_or("이미지 경로를 읽을 수 없습니다")?;
+        match id {
+            "codex" => args.push(format!("--image={path}")),
+            "gemini" => prompt.push_str(&format!(" @{path}")),
+            _ => (),
+        }
+    }
+    match (id, images.first().and_then(|path| path.parent())) {
+        ("claude", Some(_)) => args.extend(["--input-format", "stream-json"].map(str::to_owned)),
+        ("gemini", folder) => {
+            if let Some(folder) = folder.and_then(Path::to_str) {
+                args.extend(["--include-directories".into(), folder.into()]);
+            }
+            args.extend(["-p".into(), prompt]);
+        }
+        _ => (),
+    }
+    Ok(args)
+}
+
 pub(super) async fn invoke(
     id: &str,
     dir: &Path,
     full_access: bool,
     input: &str,
+    images: &[PathBuf],
     progress: impl Fn(Update<'_>),
 ) -> Result<String, String> {
     let path = executable(id).ok_or("지원하는 CLI를 찾지 못했습니다")?;
+    let extra = image_args(id, images)?;
+    let extra = extra.iter().map(String::as_str);
+    let message;
+    let input = if id == "claude" && !images.is_empty() {
+        message = claude_message(input, images)?;
+        &message
+    } else {
+        input
+    };
     let public_text = std::sync::Mutex::new(String::new());
     let mut rendered_bytes = 0;
     let mut last_preview = String::new();
@@ -349,19 +396,16 @@ pub(super) async fn invoke(
                     "--ephemeral",
                     "--skip-git-repo-check",
                     "--json",
-                    "-",
                 ],
-                "gemini" => &[
-                    "--approval-mode",
-                    "yolo",
-                    "--output-format",
-                    "stream-json",
-                    "-p",
-                    "Read the request supplied on standard input.",
-                ],
+                "gemini" => &["--approval-mode", "yolo", "--output-format", "stream-json"],
                 _ => return Err("지원하지 않는 CLI입니다".into()),
             };
-            return run_observed(&path, args, dir, input, None, observe).await;
+            let mut args = args.to_vec();
+            args.extend(extra);
+            if id == "codex" {
+                args.push("-");
+            }
+            return run_observed(&path, &args, dir, input, None, observe).await;
         }
         match id {
             "codex" => {
@@ -378,59 +422,47 @@ pub(super) async fn invoke(
                     r#"web_search="disabled""#,
                 ];
                 args.extend(restrictions());
-                args.extend(["--skip-git-repo-check", "--json", "-"]);
+                args.extend(["--skip-git-repo-check", "--json"]);
+                args.extend(extra);
+                args.push("-");
                 run_observed(&path, &args, dir, input, None, observe).await
             }
             "claude" => {
-                run_observed(
-                    &path,
-                    &[
-                        "-p",
-                        "--safe-mode",
-                        "--tools",
-                        "",
-                        "--strict-mcp-config",
-                        "--mcp-config",
-                        r#"{"mcpServers":{}}"#,
-                        "--no-session-persistence",
-                        "--verbose",
-                        "--include-partial-messages",
-                        "--output-format",
-                        "stream-json",
-                    ],
-                    dir,
-                    input,
-                    None,
-                    observe,
-                )
-                .await
+                let mut args = vec![
+                    "-p",
+                    "--safe-mode",
+                    "--tools",
+                    "",
+                    "--strict-mcp-config",
+                    "--mcp-config",
+                    r#"{"mcpServers":{}}"#,
+                    "--no-session-persistence",
+                    "--verbose",
+                    "--include-partial-messages",
+                    "--output-format",
+                    "stream-json",
+                ];
+                args.extend(extra);
+                run_observed(&path, &args, dir, input, None, observe).await
             }
             "gemini" => {
                 let home = gemini_profile(dir)?;
                 let policy = home.path().join("policy.toml");
                 let policy = policy.to_str().ok_or("정책 경로를 읽을 수 없습니다")?;
-                run_observed(
-                    &path,
-                    &[
-                        "--approval-mode",
-                        "plan",
-                        "--admin-policy",
-                        policy,
-                        "--allowed-mcp-server-names",
-                        "vibe-no-servers",
-                        "--extensions",
-                        "vibe-no-extensions",
-                        "--output-format",
-                        "stream-json",
-                        "-p",
-                        "Read the request supplied on standard input.",
-                    ],
-                    dir,
-                    input,
-                    Some(home.path()),
-                    observe,
-                )
-                .await
+                let mut args = vec![
+                    "--approval-mode",
+                    "plan",
+                    "--admin-policy",
+                    policy,
+                    "--allowed-mcp-server-names",
+                    "vibe-no-servers",
+                    "--extensions",
+                    "vibe-no-extensions",
+                    "--output-format",
+                    "stream-json",
+                ];
+                args.extend(extra);
+                run_observed(&path, &args, dir, input, Some(home.path()), observe).await
             }
             _ => Err("지원하지 않는 CLI입니다".into()),
         }

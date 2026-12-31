@@ -23,6 +23,12 @@
         layer.start(data.kind);
       }
       if (data.type === "cancel") layer.cancel();
+      if (data.type === "snapshot") {
+        let snapshot = null;
+        // Send the request without images if this document cannot be copied.
+        try { snapshot = layer.snapshot(); } catch { /* the marks still describe the target */ }
+        channel.postMessage({ type: "snapshot", snapshot });
+      }
     };
     channel.postMessage({ type: "ready" });
   });

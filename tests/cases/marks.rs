@@ -1,8 +1,30 @@
 use super::*;
 
-fn prompt(root: &Path) -> Value {
+use base64::{engine::general_purpose::STANDARD, Engine};
+
+/// The request data and the PNG images that Claude received on standard input.
+fn received(root: &Path) -> (Value, Vec<Vec<u8>>) {
     let log = fs::read_to_string(root.join("calls")).unwrap();
-    serde_json::from_str(log.lines().last().unwrap()).unwrap()
+    let message: Value = serde_json::from_str(log.trim_end()).unwrap();
+    let content = message["message"]["content"].as_array().unwrap();
+    let text = content[0]["text"].as_str().unwrap();
+    let images = content[1..]
+        .iter()
+        .map(|part| {
+            assert_eq!(part["type"], "image");
+            STANDARD
+                .decode(part["source"]["data"].as_str().unwrap())
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    if let Some(folder) = std::env::var_os("VIBE_TEST_IMAGES") {
+        for (i, image) in images.iter().enumerate() {
+            let name = format!("{}-{}.png", images.len(), i + 1);
+            fs::write(Path::new(&folder).join(name), image).unwrap();
+        }
+    }
+    let body = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    (body, images)
 }
 
 fn check_mark(mark: &Value, number: u32, kind: &str, text: &str) {
@@ -51,7 +73,9 @@ async fn numbered_marks_in_webkit() {
         json!({"docRoute":format!("{base}/goal"), "testMarks":false}),
     )
     .await;
-    let body = prompt(root);
+    let (body, images) = received(root);
+    assert_eq!(body["markImages"].as_array().unwrap().len(), images.len());
+    assert!(!images.is_empty());
     assert_eq!(body["document"], markdown);
     assert_eq!(
         body["request"],
@@ -82,7 +106,9 @@ async fn numbered_marks_in_webkit() {
         json!({"docRoute":format!("{base}/screens"), "testMarks":true, "previewText":"목적지 수정 반영"}),
     )
     .await;
-    let body = prompt(root);
+    let (body, images) = received(root);
+    assert_eq!(body["markImages"].as_array().unwrap().len(), images.len());
+    assert!(!images.is_empty());
     assert_eq!(body["screen"], "지도");
     assert_eq!(body["document"], html);
     assert_eq!(body["request"], "1번 화살표 버튼 이름을 바꿔 주세요.");
@@ -95,4 +121,74 @@ async fn numbered_marks_in_webkit() {
         "<html><body>도움말 변경</body></html>"
     );
     assert_eq!(fs::read_to_string(screen).unwrap(), edited);
+}
+
+#[tokio::test]
+#[ignore = "requires a macOS graphical session, Cocoa/WebKit, and Xcode Command Line Tools"]
+async fn marked_places_become_images_in_webkit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let reader = webkit::compile(root).await;
+    let app = project_context::setup(root).await;
+    let dir = root.join("pictures");
+    let docs = dir.join("docs");
+    fs::create_dir_all(docs.join("screens")).unwrap();
+    fs::write(
+        docs.join("shape.png"),
+        include_bytes!("../fixtures/mark.png"),
+    )
+    .unwrap();
+    let markdown = format!(
+        "# 그림 문서\n\n{}\n\n![도형](shape.png)\n\n```jobflow\nmaster: 주문\nObject: 주문, 결제, 배송\n주문.접수 --> 결제.승인\n결제.승인 --> 배송.출발\n```\n\n{}\n\n**마지막 문단**\n",
+        "앞에 있는 설명 문장입니다. ".repeat(40),
+        "긴 영역에 들어가는 문단입니다.\n\n".repeat(60)
+    );
+    let html = r#"<!doctype html><html><head><style>
+        :root { --brand: rgb(20, 90, 200) } body { margin: 0; min-height: 1400px; padding-top: 30vh; }
+        main > button { display: block; margin: auto; width: 200px; height: 60px; border: 0; background: var(--brand); }
+        </style></head><body><main><button id="destination">저장</button></main></body></html>"#;
+    fs::write(docs.join("goal.md"), &markdown).unwrap();
+    fs::write(docs.join("screens/01-지도.html"), html).unwrap();
+    let project = app.post("projects", json!({"path":dir})).await;
+    let base = format!("/projects/{}/documents", project["id"].as_str().unwrap());
+    let script = "mark-images-browser.js";
+
+    project_context::answer(root, "# 반영");
+    webkit::run(
+        root,
+        &reader,
+        script,
+        json!({"docRoute":format!("{base}/goal"), "testMarks":false}),
+    )
+    .await;
+    let (body, images) = received(root);
+    assert!(images.iter().all(|image| image.starts_with(b"\x89PNG")));
+    let marks = body["marks"].as_array().unwrap();
+    let place = &marks[0]["place"];
+    assert_eq!(place["type"], "image");
+    assert_eq!(place["src"], "docs/shape.png");
+    assert_eq!(place["pixelWidth"], 240);
+    assert!(
+        (place["x"].as_f64().unwrap() - 0.75).abs() < 0.02,
+        "{place}"
+    );
+    assert_eq!(marks[1]["place"]["labels"], json!(["결제.승인"]));
+    let shots = body["markImages"].as_array().unwrap();
+    let parts = shots
+        .iter()
+        .filter(|shot| shot["marks"].to_string().contains("\"number\":3"))
+        .count();
+    assert!(parts > 1, "a long area must be split: {shots:?}");
+
+    project_context::answer(root, "<html><body>저장 반영</body></html>");
+    webkit::run(
+        root,
+        &reader,
+        script,
+        json!({"docRoute":format!("{base}/screens"), "testMarks":true, "previewText":"저장 반영"}),
+    )
+    .await;
+    let (body, images) = received(root);
+    assert_eq!(images.len(), 1);
+    assert_eq!(body["markImages"][0]["marks"].as_array().unwrap().len(), 2);
 }

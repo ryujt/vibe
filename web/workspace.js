@@ -208,12 +208,13 @@ async function sendTurn(key, input) {
   const requestId = previous?.input === input && previous.version === version ? previous.requestId : crypto.randomUUID();
   retryRequests.set(key, { input, version, requestId });
   turns.set(key, { controller, input: input || "첨부한 녹음의 요청을 반영해 주세요.", id: requestId, started: Date.now() });
+  const references = await toolsPayload(key);
   drafts.delete(key);
   notices.delete(key);
   refresh();
   let notice;
   try {
-    const result = await post(key + "/turns", { input, requestId, ...toolsPayload(key) }, controller.signal);
+    const result = await post(key + "/turns", { input, requestId, ...references }, controller.signal);
     clearTools(key);
     retryRequests.delete(key);
     notice = { text: recordingNotice(result) };
@@ -470,12 +471,13 @@ async function documentScreen(ctx) {
     if (!ctx.current() || pendingDocuments.has(key)) return;
     const requestId = crypto.randomUUID();
     pendingDocuments.set(key, { id: requestId, started: Date.now() });
+    const references = await toolsPayload(draftKey);
     notices.delete(view);
     refresh();
     let notice;
     let target = view;
     try {
-      const saved = await post(key + "/generate", { input, screen, revision: doc.revision, requestId, ...toolsPayload(draftKey) });
+      const saved = await post(key + "/generate", { input, screen, revision: doc.revision, requestId, ...references });
       clearTools(draftKey);
       drafts.delete(draftKey);
       preparing.delete(key);

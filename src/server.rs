@@ -113,7 +113,7 @@ async fn entry(State(app): State<Arc<App>>, req: Request) -> Response {
     } else if path.starts_with("/api/projects/") && path.ends_with("/image") {
         "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox"
     } else {
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     };
     let mut res = guard(app, req).await;
     let marked_policy;
@@ -295,7 +295,7 @@ async fn guard(app: Arc<App>, req: Request) -> Response {
                 "JSON 요청이 필요합니다.",
             );
         }
-        let Ok(b) = to_bytes(req.into_body(), 9 << 20).await else {
+        let Ok(b) = to_bytes(req.into_body(), 20 << 20).await else {
             return error(StatusCode::PAYLOAD_TOO_LARGE, "요청 크기가 너무 큽니다.");
         };
         if !b.is_empty() {

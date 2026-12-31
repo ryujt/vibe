@@ -1,5 +1,6 @@
 import "./mark-layer.js";
 import { pickAttachments } from "./attachments.js";
+import { drawMarkImages } from "./mark-shots.js";
 import { bindRecording, micButton, recordingPanel } from "./recording.js";
 import { esc, status } from "./ui.js";
 
@@ -7,6 +8,7 @@ import { esc, status } from "./ui.js";
 const states = new Map();
 const kindNames = { arrow: "화살표", area: "영역" };
 const markLimit = 32;
+const blockButtons = ".smartmd-copy, .smartmd-expand";
 const options = [
   ["file", "파일", "M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h5"],
   ["folder", "폴더", "M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18"],
@@ -32,13 +34,22 @@ export function toolsMarkup(disabled) {
 
 export const clearTools = key => states.delete(key);
 export const toolsVersion = key => states.get(key)?.version;
-export function toolsPayload(key) {
+// Draw the marked parts while the document is still on screen. A request must
+// not wait long for them or fail without them.
+export async function toolsPayload(key) {
   const payload = {};
   const state = states.get(key);
   if (state?.marks.length) {
     // DOM paths and rendering offsets are local to the current view.
-    payload.marks = state.marks.map(({ number, kind, text, focus, selector, point, bounds }) =>
-      ({ number, kind, text, focus, selector, point, bounds }));
+    payload.marks = state.marks.map(({ number, kind, text, focus, selector, point, bounds, place }) =>
+      ({ number, kind, text, focus, selector, point, bounds, place }));
+    let timeout;
+    const images = await Promise.race([
+      state.draw().catch(() => []),
+      new Promise(resolve => { timeout = setTimeout(resolve, 6000, []); }),
+    ]);
+    clearTimeout(timeout);
+    if (images.length) payload.markImages = images;
   }
   if (state?.attachments.length) payload.attachments = state.attachments;
   if (state?.recording) {
@@ -52,7 +63,7 @@ export function toolsPayload(key) {
 // receives marks, and never the contents of the text field or attachments.
 function previewLayer(frame, callbacks, signal) {
   const { port1, port2 } = new MessageChannel();
-  let ready = false, kind, action = 0, timeout;
+  let ready = false, kind, action = 0, timeout, copied;
   const send = data => port1.postMessage(data);
   port1.onmessage = ({ data }) => {
     if (signal.aborted) return;
@@ -62,6 +73,7 @@ function previewLayer(frame, callbacks, signal) {
       callbacks.onReady();
       return;
     }
+    if (data.type === "snapshot") return copied?.(data.snapshot);
     // The user can switch tools before the previous cancellation returns.
     if (data.action !== action || !kind) return;
     if (data.type === "created" && data.mark?.kind === kind) {
@@ -82,6 +94,10 @@ function previewLayer(frame, callbacks, signal) {
     start(mode) { kind = mode; send({ type: "start", kind, action: ++action }); },
     cancel() { kind = null; if (ready) send({ type: "cancel" }); },
     render(marks) { if (ready) send({ type: "render", marks }); },
+    snapshot() {
+      if (!ready) return null;
+      return new Promise(resolve => { copied = resolve; send({ type: "snapshot" }); });
+    },
     destroy() { clearTimeout(timeout); port1.close(); port2.close(); },
   };
 }
@@ -161,7 +177,11 @@ export function bindTools(form, key, signal, revision) {
     onCancel: stop,
   };
   if (frame) layer = previewLayer(frame, callbacks, signal);
-  else if (root) layer = globalThis.createMarkLayer(root, callbacks);
+  else if (root) layer = globalThis.createMarkLayer(root, { ...callbacks, ignore: blockButtons });
+  state.draw = async () => {
+    const snapshot = signal.aborted ? null : await layer?.snapshot();
+    return snapshot ? drawMarkImages(snapshot, !frame) : [];
+  };
   signal.addEventListener("abort", () => layer?.destroy(), { once: true });
   if (state.marks.length && state.revision !== revision) {
     state.marks = [];

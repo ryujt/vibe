@@ -140,11 +140,16 @@ async fn unknown_routes_and_invalid_requests() {
     .await
     .unwrap()
     .is_err());
-    assert!(
-        ask(tmp.path(), None, "hello", &mut Index::default(), |_| {})
-            .await
-            .is_err()
-    );
+    assert!(ask(
+        tmp.path(),
+        None,
+        "hello",
+        &[],
+        &mut Index::default(),
+        |_| {}
+    )
+    .await
+    .is_err());
 }
 
 #[cfg(unix)]
@@ -180,16 +185,33 @@ async fn isolated_cli_client() {
             .count(),
         1
     );
+    let folder = private_temp("vibe-marks-", None).unwrap();
+    let image = folder.path().canonicalize().unwrap().join("marks-1.png");
+    fs::write(&image, include_bytes!("../../tests/fixtures/mark.png")).unwrap();
+    let images = [image];
     let reply = ask(
         data.path(),
         None,
         "Synthetic local transport marker 7824",
+        &images,
         &mut Index::transport_fixture(),
         |_| {},
     )
     .await
     .unwrap();
     assert_eq!(reply, "fixture reply");
+    let project = tempfile::tempdir().unwrap();
+    let reply = ask(
+        data.path(),
+        Some(project.path()),
+        "Direct image fixture",
+        &images,
+        &mut Index::default(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply, "image received");
     if id == "claude" {
         let project = tempfile::tempdir().unwrap();
         fs::write(
@@ -206,6 +228,7 @@ async fn isolated_cli_client() {
             data.path(),
             Some(project.path()),
             "Direct project execution fixture",
+            &[],
             &mut Index::default(),
             |_| {},
         )
@@ -222,6 +245,7 @@ async fn isolated_cli_client() {
             data.path(),
             Some(project.path()),
             "Direct project execution fixture: background completion fixture",
+            &[],
             &mut sections,
             |_| {},
         );

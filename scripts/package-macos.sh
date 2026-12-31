@@ -81,7 +81,7 @@ cp "$repo/packaging/macos/Info.plist" "$app/Contents/Info.plist"
 cp "$repo/packaging/macos/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 "${sign[@]}" --entitlements "$repo/packaging/macos/Entitlements.plist" "$app"
 codesign --verify --strict --deep "$app"
-pkgbuild --component "$app" --identifier dev.vibe.local --version 0.2.3 --install-location /Applications \
+pkgbuild --component "$app" --identifier dev.vibe.local --version 0.2.4 --install-location /Applications \
   ${pkg_sign[@]+"${pkg_sign[@]}"} "$stage/Vibe.pkg"
 mv "$stage/Vibe.pkg" "$out/Vibe-macOS-$arch.pkg"
 printf '%s\n' "$out/Vibe-macOS-$arch.pkg"

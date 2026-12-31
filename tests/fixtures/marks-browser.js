@@ -70,6 +70,8 @@ async function drag(kind, target, number) {
     await waitFor("번호 " + number, () => mark(number) && reference(number));
     const label = mark(number).querySelector("text");
     check(label?.textContent === String(number) && label.getBoundingClientRect().width > 0, "마크 번호 누락");
+    // The click that ends a drag is ignored for a moment.
+    await new Promise(resolve => setTimeout(resolve, 80));
 }
 async function checkMarkdown() {
     const root = await waitFor("문서 표시", () => $(".paper .smartmd strong")?.closest(".smartmd"));

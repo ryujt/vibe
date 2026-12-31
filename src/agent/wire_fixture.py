@@ -46,6 +46,19 @@ def stream(provider, reply, background=False):
     return "".join(f"event: {typ}\ndata: {json.dumps(dict(data,type=typ))}\n\n" for typ,data in events).encode()
 
 
+def has_image(provider, text):
+    """The picture must reach the model itself, not only as a file path."""
+    data = json.loads(text)
+    if provider == "claude":
+        return any(block.get("type") == "image" and block["source"]["media_type"] == "image/png"
+                   for msg in data["messages"] if isinstance(msg["content"], list) for block in msg["content"])
+    if provider == "codex":
+        return any(block.get("type") == "input_image" and block["image_url"].startswith("data:image/png;base64,")
+                   for item in data["input"] if isinstance(item.get("content"), list) for block in item["content"])
+    return any(part.get("inlineData", {}).get("mimeType") == "image/png"
+               for item in data["contents"] for part in item["parts"])
+
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -53,6 +66,9 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         data = self.rfile.read(int(self.headers["content-length"]))
         text = data.decode()
+        if self.path.split("?")[0].endswith(":countTokens"):
+            self.respond(b'{"totalTokens":1}', "application/json")
+            return
         if self.server.provider == "claude" and "Direct project execution fixture" in text:
             payload = json.loads(text)
             assert any(tool.get("name") == "Bash" for tool in payload["tools"])
@@ -66,9 +82,14 @@ class Fixture(BaseHTTPRequestHandler):
             reply = "background started" if background else "npm test passed"
             self.respond(stream("claude", reply if results else None, background))
             return
+        if "Direct image fixture" in text:
+            assert has_image(self.server.provider, text)
+            self.respond(stream(self.server.provider, "image received"))
+            return
         if "Synthetic local transport marker 7824" not in text:
             self.send_error(400)
             return
+        assert has_image(self.server.provider, text)
         assert "name: project-guides" in text and "name: vibe-workflow" in text
         assert "[project-guides/guides/diagram-output-guide.md]" in text
         assert all(f"`{tag}`" in text for tag in ("navigation", "state", "jobflow"))
@@ -96,9 +117,9 @@ class Fixture(BaseHTTPRequestHandler):
             reply = "fixture reply"
         self.respond(stream(self.server.provider,reply))
 
-    def respond(self, body):
+    def respond(self, body, kind="text/event-stream"):
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -141,6 +162,9 @@ def main():
                      ANTHROPIC_API_KEY="offline-fixture",GEMINI_API_KEY="offline-fixture",OPENAI_API_KEY="offline-fixture",
                      HTTP_PROXY=proxy_url, HTTPS_PROXY=proxy_url, ALL_PROXY=proxy_url, NO_PROXY="127.0.0.1,localhost",
                      DISABLE_TELEMETRY="1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",VIBE_TEST_PROVIDER=provider)
+            if provider=="gemini":
+                (home/".gemini").mkdir()
+                (home/".gemini/settings.json").write_text('{"security":{"auth":{"selectedType":"gemini-api-key"},"folderTrust":{"enabled":false}}}')
             if provider=="codex":
                 (home/".codex").mkdir()
                 subprocess.run([real,"login","--with-api-key"],env=env,input=b"offline-fixture",capture_output=True,check=True)

@@ -1,4 +1,5 @@
 use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
 
 pub(super) async fn setup(root: &Path) -> Service {
     fixture_providers(root);
@@ -692,6 +693,9 @@ async fn marks_and_attachments_exist_only_in_the_current_prompt() {
     let create = format!("{target}/generate");
     let attachment = json!({"path":"자료/화면.txt","content":"PRIVATE_ATTACHMENT_SAMPLE"});
     let mark = json!({"number":3,"kind":"arrow","text":"MARK_TEXT_SAMPLE", "selector":"body > button","point":{"x":0.2,"y":0.6}});
+    let picture = STANDARD.encode(include_bytes!("../fixtures/mark.png"));
+    let image =
+        json!({"data":picture,"width":240,"height":120,"marks":[{"number":3,"x":180,"y":60}]});
     let read_prompt = || {
         let log = fs::read_to_string(root.join("calls")).unwrap();
         serde_json::from_str::<Value>(log.lines().last().unwrap()).unwrap()
@@ -702,6 +706,8 @@ async fn marks_and_attachments_exist_only_in_the_current_prompt() {
             "MARK_TEXT_SAMPLE",
             "PRIVATE_ATTACHMENT_SAMPLE",
             "자료/화면.txt",
+            "markImages",
+            &picture,
         ] {
             assert!(
                 !text.contains(value),
@@ -728,6 +734,12 @@ async fn marks_and_attachments_exist_only_in_the_current_prompt() {
     assert!(rejected(&app, Method::POST, &create, bad)
         .await
         .contains("번호"));
+    let mut unknown = image.clone();
+    unknown["marks"][0]["number"] = json!(4);
+    let bad = json!({"input":"거절", "marks":[mark], "markImages":[unknown], "revision":saved["revision"]});
+    assert!(rejected(&app, Method::POST, &create, bad)
+        .await
+        .contains("이미지"));
     assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), original);
     assert_eq!(app.get(&target).await["revision"], saved["revision"]);
     // Only the marked passage identifies the relevant source. Avoid relying
@@ -773,10 +785,15 @@ async fn marks_and_attachments_exist_only_in_the_current_prompt() {
         };
         app.post(
             &turns,
-            json!({"input":input,"marks":[mark],"attachments":[attachment],"requestId":request_id}),
+            json!({"input":input,"marks":[mark],"markImages":[image],"attachments":[attachment],"requestId":request_id}),
         )
         .await;
-        let payload = read_prompt();
+        // Pictures are attached to the message itself, even without any tools.
+        let content = read_prompt()["message"]["content"].clone();
+        assert_eq!(content[1]["source"]["data"], picture);
+        let text = content[0]["text"].as_str().unwrap();
+        let payload: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(payload["markImages"][0]["marks"], image["marks"]);
         assert_eq!(payload["request"], input);
         assert_eq!(payload["attachments"][0], attachment);
         assert_eq!(payload["marks"][0], mark);
